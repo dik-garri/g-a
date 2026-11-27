@@ -1,5 +1,5 @@
-// Офлайн-кэш: отдаём из кэша, параллельно обновляя его из сети.
-const CACHE = 'tesny-zagon-v1';
+// Офлайн-режим: сначала сеть (чтобы обновления приходили сразу), при отсутствии сети — кэш.
+const CACHE = 'tesny-zagon-v2';
 const SHELL = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './js/main.js', './js/game.js', './js/levels.js', './js/sprites.js', './js/audio.js', './js/store.js', './js/farm.js',
@@ -7,7 +7,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -17,12 +17,18 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
-  e.respondWith(caches.open(CACHE).then(async cache => {
-    const cached = await cache.match(req, { ignoreSearch: true });
-    const network = fetch(req).then(res => {
-      if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
+  const sameOrigin = new URL(req.url).origin === self.location.origin;
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const res = await fetch(req, sameOrigin ? { cache: 'no-cache' } : undefined);
+      if (res && (res.ok || res.type === 'opaque')) e.waitUntil(cache.put(req, res.clone()));
       return res;
-    }).catch(() => cached);
-    return cached || network;
-  }));
+    } catch (err) {
+      const cached = await cache.match(req, { ignoreSearch: true });
+      if (cached) return cached;
+      if (req.mode === 'navigate') return cache.match('./index.html');
+      throw err;
+    }
+  })());
 });

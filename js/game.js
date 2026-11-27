@@ -49,6 +49,17 @@ export class Game {
     this.loop = this.loop.bind(this);
     canvas.addEventListener('pointerdown', this.onPointer);
     this.resize();
+    if (window.ResizeObserver) {
+      let pending = 0;
+      this.ro = new ResizeObserver(() => {
+        cancelAnimationFrame(pending);
+        pending = requestAnimationFrame(() => {
+          const r = canvas.getBoundingClientRect();
+          if (!this.destroyed && (Math.abs(r.width - this.W) > 0.5 || Math.abs(r.height - this.H) > 0.5)) this.resize();
+        });
+      });
+      this.ro.observe(canvas);
+    }
   }
 
   get total() { return this.level.animals.length; }
@@ -61,6 +72,9 @@ export class Game {
   }
 
   destroy() {
+    this.destroyed = true;
+    clearTimeout(this.winTimer);
+    if (this.ro) this.ro.disconnect();
     cancelAnimationFrame(this.raf);
     this.canvas.removeEventListener('pointerdown', this.onPointer);
   }
@@ -207,6 +221,8 @@ export class Game {
   }
 
   removeAnimal(a) {
+    // сначала оплата: если не хватило — просто выходим из режима
+    if (!this.hooks.onRemoveRequest()) { this.removeMode = false; return; }
     a.gone = true;
     a.busy = true;
     for (let k = 0; k < this.occ.length; k++) if (this.occ[k] === a.id) this.occ[k] = -1;
@@ -214,7 +230,6 @@ export class Game {
     sfx.poof();
     this.dust(a.cx, a.cy, 14, '#ffffff');
     this.removeMode = false;
-    this.hooks.onRemoved();
     this.emitState();
   }
 
@@ -252,6 +267,7 @@ export class Game {
       while (to - from < -Math.PI) to += TAU;
       if (Math.abs(to - from) < 0.01 && TYPES[a.type].len === 1) to += TAU; // всё равно крутнётся
       a.dir = v.dir;
+      a.lift = 0;
       a.anim = { kind: 'spin', t: 0, from, to };
       a.busy = true;
     });
@@ -371,7 +387,7 @@ export class Game {
 
     if (!this.finished && animals.every(a => a.gone) && exiting === 0 && animals.every(a => !a.anim)) {
       this.finished = true;
-      setTimeout(() => this.hooks.onWin({ mistakes: this.mistakes, comboCoins: this.comboCoins }), 250);
+      this.winTimer = setTimeout(() => { if (!this.destroyed) this.hooks.onWin({ mistakes: this.mistakes, comboCoins: this.comboCoins }); }, 250);
     }
   }
 
@@ -401,6 +417,21 @@ export class Game {
     if (this.hint) {
       const a = this.level.animals[this.hint.id];
       const pulse = 0.5 + 0.5 * Math.sin(this.hint.t * 7);
+      ctx.fillStyle = `rgba(255,236,120,${0.22 + pulse * 0.2})`;
+      const t = TYPES[a.type];
+      const cxp = bx + a.cx * s, cyp = by + a.cy * s;
+      ctx.save();
+      ctx.translate(cxp, cyp); ctx.rotate(a.dir * Math.PI / 2);
+      const hw = s * 0.5, hh = s * t.len / 2;
+      ctx.fillStyle = `rgba(255,236,120,${0.35 + pulse * 0.25})`;
+      ctx.beginPath(); ctx.roundRect(-hw + 2, -hh + 2, hw * 2 - 4, hh * 2 - 4, s * 0.22); ctx.fill();
+      ctx.strokeStyle = `rgba(255,255,255,${0.7 + pulse * 0.3})`; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.roundRect(-hw - 2 - pulse * 3, -hh - 2 - pulse * 3, hw * 2 + 4 + pulse * 6, hh * 2 + 4 + pulse * 6, s * 0.26); ctx.stroke();
+      // стрелка-«уходи сюда» перед головой
+      ctx.fillStyle = `rgba(255,255,255,${0.6 + pulse * 0.4})`;
+      const ay = -hh - s * 0.18 - pulse * s * 0.12;
+      ctx.beginPath(); ctx.moveTo(0, ay - s * 0.16); ctx.lineTo(s * 0.14, ay); ctx.lineTo(-s * 0.14, ay); ctx.closePath(); ctx.fill();
+      ctx.restore();
       ctx.fillStyle = `rgba(255,236,120,${0.22 + pulse * 0.2})`;
       let x = a.x + DX[a.dir], y = a.y + DY[a.dir];
       while (x >= 0 && y >= 0 && x < this.level.w && y < this.level.h) {

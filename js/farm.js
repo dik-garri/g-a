@@ -91,20 +91,20 @@ function renderPlots() {
     const p = state.farm.plots[i];
     if (!p.unlocked) {
       b.className = 'plot locked';
-      b.innerHTML = `<span class="p-ico">🔒</span><span class="p-txt">${PLOT_PRICES[i]} 🪙</span>`;
+      setHtml(b, `<span class="p-ico">🔒</span><span class="p-txt">${PLOT_PRICES[i]} 🪙</span>`);
     } else if (!p.crop) {
       b.className = 'plot';
-      b.innerHTML = `<span class="p-ico" style="opacity:.5">＋</span><span class="p-txt">Посадить</span>`;
+      setHtml(b, `<span class="p-ico" style="opacity:.5">＋</span><span class="p-txt">Посадить</span>`);
     } else {
       const left = growTime(p.crop) - (now - p.plantedAt);
       const c = CROPS[p.crop];
       if (left <= 0) {
         b.className = 'plot ready';
-        b.innerHTML = `<span class="p-ico">${c.icon}</span>`;
+        setHtml(b, `<span class="p-ico">${c.icon}</span>`);
       } else {
         const k = 1 - left / growTime(p.crop);
         b.className = 'plot growing';
-        b.innerHTML = `<span class="p-ico">${k < 0.35 ? '🌱' : c.icon}</span><span class="p-txt">${fmt(left)}</span><span class="bar"><i style="width:${Math.round(k * 100)}%"></i></span>`;
+        setHtml(b, `<span class="p-ico">${k < 0.35 ? '🌱' : c.icon}</span><span class="p-txt">${fmt(left)}</span><span class="bar"><i style="width:${Math.round(k * 100)}%"></i></span>`);
       }
     }
   });
@@ -114,6 +114,10 @@ function renderPlots() {
     const txt = n > 0 ? `Собрать яйца: +${n} 🪙` : 'Курочки несутся…';
     if (egg.textContent !== txt) { egg.textContent = txt; egg.disabled = n === 0; }
   }
+}
+
+function setHtml(el, html) {
+  if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
 }
 
 function onPlot(i) {

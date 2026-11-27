@@ -246,6 +246,7 @@ function clone(lv) {
 export function reshuffleDirections(level, rng = Math.random) {
   const { w, h, hay } = level;
   const alive = level.animals.map((a, i) => i).filter(i => !level.animals[i].gone);
+  let fallback = null;
   for (let attempt = 0; attempt < 60; attempt++) {
     const occ = buildOcc(w, h, level.animals);
     const left = new Set(alive);
@@ -277,7 +278,11 @@ export function reshuffleDirections(level, rng = Math.random) {
       left.delete(c.i);
     }
     if (stuck) continue;
+    // игрок платит за бустер — пусть хоть кто-то развернётся
+    let changed = 0;
+    result.forEach((v, i) => { if (v.dir !== level.animals[i].dir) changed++; });
+    if (!changed && alive.length > 1 && attempt < 59) { fallback = result; continue; }
     return result;
   }
-  return null;
+  return fallback;
 }

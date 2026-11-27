@@ -27,7 +27,7 @@ function ellipse(ctx, x, y, rx, ry, fill, rot = 0) {
 }
 
 function shadow(ctx, cx, cy, rx, ry) {
-  ellipse(ctx, cx + 0.05, cy + 0.07, rx, ry, 'rgba(30,60,20,0.22)');
+  ellipse(ctx, cx, cy + 0.02, rx + 0.04, ry + 0.04, 'rgba(30,60,20,0.2)');
 }
 
 function eyes(ctx, y, dx, r = 0.045, closed = false) {

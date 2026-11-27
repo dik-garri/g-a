@@ -3,7 +3,7 @@ import { INTRO, TYPES } from './levels.js';
 import { sprite, clearSpriteCache } from './sprites.js';
 import { sfx, unlockAudio, setSoundEnabled } from './audio.js';
 import { state, save, resetProgress, totalStars, has, BOOSTERS } from './store.js';
-import { initFarm, openFarm, closeFarm, farmHasNews } from './farm.js';
+import { initFarm, openFarm, closeFarm, farmHasNews, refreshFarmAffordability } from './farm.js';
 
 // Полифилл roundRect для старых Safari.
 if (!CanvasRenderingContext2D.prototype.roundRect) {
@@ -73,10 +73,11 @@ $('#modal').addEventListener('click', e => {
   modalHandler(btn.dataset.act, btn);
 });
 
-initFarm({ refreshCoins: bind, toast, openModal, closeModal });
+initFarm({ refreshCoins: () => { bind(); refreshFarmAffordability(); }, toast, openModal, closeModal });
 
 // первое касание разблокирует звук (требование iOS)
-window.addEventListener('pointerdown', unlockAudio, { capture: true });
+['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'].forEach(ev =>
+  window.addEventListener(ev, unlockAudio, { capture: true, passive: true }));
 
 // ---------- главный экран ----------
 function drawHomeArt() {
@@ -141,17 +142,25 @@ let shownHearts = -1;
 function renderHearts(h, max) {
   if (heartsEl.children.length !== max) {
     heartsEl.innerHTML = '';
-    for (let i = 0; i < max; i++) { const s = document.createElement('span'); s.textContent = '❤️'; heartsEl.appendChild(s); }
+    for (let i = 0; i < max; i++) {
+      const s = document.createElement('span');
+      s.addEventListener('animationend', () => s.classList.remove('pop'));
+      heartsEl.appendChild(s);
+    }
   }
   [...heartsEl.children].forEach((s, i) => {
     const lost = i >= h;
-    if (lost && !s.classList.contains('lost') && shownHearts > i) { s.classList.add('pop'); }
+    const wasLost = s.classList.contains('lost');
+    if (lost && !wasLost && shownHearts > i) s.classList.add('pop');
+    if (!lost) s.classList.remove('pop');
     s.classList.toggle('lost', lost);
+    s.textContent = lost ? '🤍' : '❤️';
   });
   shownHearts = h;
 }
 
 function startLevel(n) {
+  if (game) { game.destroy(); game = null; }
   currentLevel = n;
   show('play');
   const canvas = $('#board');
@@ -168,7 +177,7 @@ function startLevel(n) {
         $('#progress-text').textContent = `Вышли ${done} из ${total}`;
       },
       onMistake() {},
-      onRemoved() { spend('remove'); setRemoveUi(false); },
+      onRemoveRequest() { const ok = !!spend('remove'); setRemoveUi(false); return ok; },
       onWin: onWin,
       onLose: onLose,
     },
@@ -273,6 +282,11 @@ function updateBoosterBadges() {
   });
 }
 
+function refund(k, src) {
+  if (src === 'coins') state.coins += BOOSTERS[k].price; else state.boosters[k]++;
+  save(); bind();
+}
+
 function setRemoveUi(on) {
   if (game) game.setRemoveMode(on);
   document.querySelector('[data-booster="remove"]').classList.toggle('active', on);
@@ -283,9 +297,9 @@ function setRemoveUi(on) {
 
 // Списывает бустер (или монеты за него). Возвращает false, если не хватает.
 function spend(k) {
-  if (state.boosters[k] > 0) { state.boosters[k]--; save(); bind(); return true; }
+  if (state.boosters[k] > 0) { state.boosters[k]--; save(); bind(); return 'item'; }
   const price = BOOSTERS[k].price;
-  if (state.coins >= price) { state.coins -= price; save(); bind(); return true; }
+  if (state.coins >= price) { state.coins -= price; save(); bind(); return 'coins'; }
   toast(`Нужно ${price} 🪙 — собери урожай на ферме`);
   return false;
 }
@@ -295,15 +309,17 @@ document.querySelectorAll('[data-booster]').forEach(btn => {
     if (!game) return;
     const k = btn.dataset.booster;
     sfx.click();
-    if (k === 'remove' && game.removeMode) { setRemoveUi(false); return; }
+    if (game.removeMode) { setRemoveUi(false); if (k === 'remove') return; }
     if (!game.canUseBooster()) return;
     if (k === 'hint') {
       if (game.hint) return;
-      if (!spend(k)) return;
-      if (!game.showHint()) { state.boosters.hint++; save(); bind(); }
+      const src = spend(k);
+      if (!src) return;
+      if (!game.showHint()) refund(k, src);
     } else if (k === 'shuffle') {
-      if (!spend(k)) return;
-      if (!game.shuffle()) { state.boosters.shuffle++; save(); bind(); toast('Здесь нечего перемешивать'); }
+      const src = spend(k);
+      if (!src) return;
+      if (!game.shuffle()) { refund(k, src); toast('Здесь нечего перемешивать'); }
     } else if (k === 'remove') {
       if (state.boosters.remove <= 0 && state.coins < BOOSTERS.remove.price) { toast(`Нужно ${BOOSTERS.remove.price} 🪙 — собери урожай на ферме`); return; }
       // списываем только когда игрок действительно кого-то уберёт

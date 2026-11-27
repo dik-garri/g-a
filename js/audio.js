@@ -14,7 +14,7 @@ export function unlockAudio() {
     master.gain.value = 0.55;
     master.connect(ac.destination);
   }
-  if (ac.state === 'suspended') ac.resume();
+  if (ac.state !== 'running') ac.resume().catch(() => {});
 }
 
 function voice({ freq = 440, to = null, type = 'sine', dur = 0.2, vol = 0.25, delay = 0, vib = 0, vibRate = 0, lp = 0, attack = 0.01 }) {

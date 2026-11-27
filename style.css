@@ -36,7 +36,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .screen {
   position: absolute; inset: 0;
   display: flex; flex-direction: column;
-  padding: calc(var(--safe-t) + 10px) 14px calc(var(--safe-b) + 12px);
+  padding: calc(var(--safe-t) + 10px) calc(env(safe-area-inset-right, 0px) + 14px) calc(var(--safe-b) + 12px) calc(env(safe-area-inset-left, 0px) + 14px);
   background:
     radial-gradient(ellipse 120% 60% at 50% 0%, var(--meadow-hi), transparent 70%),
     var(--meadow);
@@ -105,10 +105,10 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 @keyframes pulse { 50% { transform: scale(1.2); } }
 
 /* ---------- главный экран ---------- */
-#home { align-items: center; }
+#home { align-items: center; justify-content: space-between; }
 .home-top { width: 100%; display: flex; gap: 8px; align-items: center; }
 .home-top .icon-btn { margin-left: auto; }
-.sign { margin-top: clamp(10px, 4vh, 40px); display: flex; flex-direction: column; align-items: center; transform: rotate(-2deg); }
+.sign { margin-top: 0; display: flex; flex-direction: column; align-items: center; transform: rotate(-2deg); }
 .sign-board {
   padding: 14px 34px 18px;
   border-radius: 18px;
@@ -128,16 +128,16 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 }
 .sign-legs { display: flex; gap: 90px; margin-top: -6px; }
 .sign-legs i { width: 16px; height: 34px; background: var(--wood-deep); border-radius: 0 0 6px 6px; }
-#home-art { width: min(100%, 520px); height: clamp(110px, 22vh, 200px); margin-top: 6px; }
+#home-art { width: min(100%, 560px); height: clamp(110px, 26vh, 260px); }
 .tagline { margin: 4px 0 0; max-width: 340px; text-align: center; font-weight: 800; font-size: 16px; color: #2f5a22; }
-.home-actions { margin-top: auto; width: min(100%, 420px); display: flex; flex-direction: column; gap: 18px; padding-bottom: 6px; }
+.home-actions { width: min(100%, 420px); display: flex; flex-direction: column; gap: 18px; padding-bottom: 6px; }
 
 /* ---------- HUD ---------- */
 .hud { display: flex; align-items: center; gap: 10px; }
 .hud-mid { flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .hud-level { font-family: var(--display); font-size: 22px; color: #fff; text-shadow: 0 2px 0 rgba(40,80,20,.5); white-space: nowrap; }
 .hearts { display: flex; gap: 3px; height: 22px; font-size: 19px; line-height: 22px; }
-.hearts .lost { filter: grayscale(1) opacity(.35); transform: scale(.85); }
+.hearts .lost { opacity: .7; transform: scale(.85); }
 .hearts .pop { animation: heart-pop .4s; }
 @keyframes heart-pop { 30% { transform: scale(1.5); } }
 .progress {
@@ -178,7 +178,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .b-badge:empty { display: none; }
 
 /* ---------- модалка ---------- */
-.modal-wrap { position: absolute; inset: 0; background: rgba(30,45,20,.55); display: grid; place-items: center; padding: 20px; z-index: 10; animation: fade .2s; }
+.modal-wrap { position: absolute; inset: 0; padding-top: calc(var(--safe-t) + 20px) !important; padding-bottom: calc(var(--safe-b) + 20px) !important; background: rgba(30,45,20,.55); display: grid; place-items: center; padding: 20px; z-index: 10; animation: fade .2s; }
 @keyframes fade { from { opacity: 0; } }
 .modal {
   width: min(100%, 380px);
@@ -189,6 +189,9 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   padding: 22px 20px 20px;
   text-align: center;
   animation: pop-in .35s cubic-bezier(.2, 1.6, .4, 1);
+  max-height: calc(100dvh - 40px - var(--safe-t) - var(--safe-b));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 @keyframes pop-in { from { transform: scale(.7); opacity: 0; } }
 .modal h2 { margin: 0 0 6px; font-family: var(--display); font-size: 30px; }
@@ -284,6 +287,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   .b-ico { font-size: 32px; }
   .hud-level { font-size: 28px; }
   .tagline { font-size: 19px; max-width: 460px; }
+  .plots { grid-template-columns: repeat(5, 1fr); }
 }
 @media (orientation: landscape) and (max-height: 560px) {
   #home { flex-direction: column; }
@@ -291,7 +295,18 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   #home-art { height: 90px; }
   .home-actions { flex-direction: row; gap: 12px; }
   .plank-big { min-height: 64px; font-size: 26px; }
-  .boosters .booster { height: 56px; }
+  #play { padding-left: calc(env(safe-area-inset-left, 0px) + 14px); padding-right: calc(env(safe-area-inset-right, 0px) + 86px); padding-top: calc(var(--safe-t) + 6px); }
+  #play .hud { gap: 8px; }
+  #play .hud-mid { flex-direction: row; justify-content: center; gap: 14px; }
+  #play .hud-level { font-size: 20px; }
+  #play .icon-btn { width: 40px; height: 40px; }
+  #play .progress { margin-top: 4px; height: 16px; }
+  #stage { margin: 4px -14px 0; }
+  #play .boosters {
+    position: absolute; right: calc(env(safe-area-inset-right, 0px) + 12px); top: 50%; transform: translateY(-50%);
+    width: 64px; grid-template-columns: 1fr; gap: 10px;
+  }
+  .boosters .booster { height: 58px; }
   .b-name { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
