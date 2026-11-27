@@ -212,6 +212,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .toggle::after { content: ''; position: absolute; top: 4px; left: 4px; width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 2px 3px rgba(0,0,0,.2); }
 .toggle[aria-checked="true"] { background: var(--grass-deep); }
 .toggle[aria-checked="true"]::after { transform: translateX(26px); }
+.version { margin-top: 10px; font-size: 12px; font-weight: 700; color: #a49a88; }
 .link-btn { margin-top: 14px; font-weight: 800; color: var(--barn-deep); text-decoration: underline; font-size: 14px; }
 
 .toast {

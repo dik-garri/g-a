@@ -2,6 +2,7 @@
   "name": "Тесный загон",
   "short_name": "Загон",
   "description": "Головоломка про ферму: выведи всех животных из загона.",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

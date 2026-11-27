@@ -3,6 +3,7 @@ import { INTRO, TYPES } from './levels.js';
 import { sprite, clearSpriteCache } from './sprites.js';
 import { sfx, unlockAudio, setSoundEnabled } from './audio.js';
 import { state, save, resetProgress, totalStars, has, BOOSTERS } from './store.js';
+import { VERSION } from './version.js';
 import { initFarm, openFarm, closeFarm, farmHasNews, refreshFarmAffordability } from './farm.js';
 
 // Полифилл roundRect для старых Safari.
@@ -21,6 +22,7 @@ if (!CanvasRenderingContext2D.prototype.roundRect) {
 const $ = sel => document.querySelector(sel);
 const screens = { home: $('#home'), play: $('#play'), farm: $('#farm') };
 let game = null;
+let waitingWorker = null; // новая версия, ожидающая включения
 let currentLevel = 1;
 
 setSoundEnabled(state.settings.sound);
@@ -47,6 +49,7 @@ function show(name) {
   if (name === 'farm') openFarm(); else closeFarm();
   if (name === 'home') drawHomeArt();
   bind();
+  applyUpdateIfSafe();
 }
 
 let toastTimer = 0;
@@ -65,7 +68,7 @@ function openModal(html, handler) {
   modalHandler = handler;
   $('#modal').hidden = false;
 }
-function closeModal() { $('#modal').hidden = true; modalHandler = null; }
+function closeModal() { $('#modal').hidden = true; modalHandler = null; setTimeout(applyUpdateIfSafe, 0); }
 $('#modal').addEventListener('click', e => {
   const btn = e.target.closest('[data-act]');
   if (!btn || !modalHandler) return;
@@ -118,7 +121,8 @@ function openSettings() {
     ${row('sound', 'Звуки')}
     ${row('vibro', 'Вибрация')}
     <div class="stack"><button class="plank plank-green" data-act="close">Готово</button></div>
-    <button class="link-btn" data-act="reset">Сбросить прогресс</button>`, (act, btn) => {
+    <button class="link-btn" data-act="reset">Сбросить прогресс</button>
+    <div class="version">Версия ${VERSION === '__BUILD__' ? 'dev' : VERSION}</div>`, (act, btn) => {
     if (act.startsWith('t-')) {
       const k = act.slice(2);
       state.settings[k] = !state.settings[k];
@@ -349,6 +353,50 @@ setInterval(() => { if (!screens.home.hidden) $('#farm-dot').hidden = !farmHasNe
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!screens.home.hidden) drawHomeArt(); });
 show('home');
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+// ---------- автообновление ----------
+// Новая версия скачивается service worker'ом в фоне целиком. Включаем её, когда игрок
+// не посреди уровня: на главном экране или на ферме. Прогресс в localStorage не теряется.
+function isSafeMoment() {
+  if (!$('#modal').hidden) return false;
+  if (!screens.play.hidden && game && !game.finished) return false;
+  return screens.play.hidden;
 }
+
+function applyUpdateIfSafe() {
+  if (!waitingWorker || !isSafeMoment()) return;
+  toast('Загружаем новую версию игры…');
+  waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+  waitingWorker = null;
+}
+
+async function setupUpdates() {
+  if (!('serviceWorker' in navigator) || VERSION === '__BUILD__') return; // исходники без сборки — без SW
+  let controller = navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // при самой первой установке (контроллера ещё не было) перезагружать нечего
+    const hadController = !!controller;
+    controller = navigator.serviceWorker.controller;
+    if (!hadController || reloading) return;
+    reloading = true;
+    location.reload();
+  });
+  let reg;
+  try {
+    reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+  } catch { return; }
+  const track = w => {
+    if (!w) return;
+    const ready = () => { if (w.state === 'installed' && navigator.serviceWorker.controller) { waitingWorker = w; applyUpdateIfSafe(); } };
+    w.addEventListener('statechange', ready);
+    ready();
+  };
+  track(reg.waiting);
+  track(reg.installing);
+  reg.addEventListener('updatefound', () => track(reg.installing));
+  const check = () => { if (navigator.onLine !== false) reg.update().catch(() => {}); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  window.addEventListener('online', check);
+  setInterval(check, 30 * 60 * 1000);
+}
+setupUpdates();
