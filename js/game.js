@@ -1,7 +1,7 @@
 // Игровое поле: логика хода, анимации и отрисовка на canvas.
 import { DX, DY, TYPES, generateLevel, buildOcc, probePath, canLeave, cellsOf, reshuffleDirections, mulberry32 } from './levels.js';
 import { currentTheme } from './themes.js';
-import { sprite } from './sprites.js';
+import { sprite, drawBarn } from './sprites.js';
 import { sfx, voiceOf } from './audio.js';
 
 const TAU = Math.PI * 2;
@@ -51,10 +51,13 @@ export class Game {
     this.time = 0;
     this.startTime = performance.now();
     this.raf = 0;
+    this.barnBounce = 0;
+    this.reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.onPointer = this.onPointer.bind(this);
     this.loop = this.loop.bind(this);
     canvas.addEventListener('pointerdown', this.onPointer);
     this.resize();
+    this.initAmbient();
     if (window.ResizeObserver) {
       let pending = 0;
       this.ro = new ResizeObserver(() => {
@@ -108,12 +111,120 @@ export class Game {
     this.canvas.width = Math.round(W * dpr);
     this.canvas.height = Math.round(H * dpr);
     const { w, h } = this.level;
-    const s = Math.floor(Math.min((W - 16) / (w + 0.9), (H - 16) / (h + 0.9), 96));
+    const fit = (ew, eh) => Math.floor(Math.min((W - 16) / (w + 0.9 + ew), (H - 16) / (h + 0.9 + eh), 96));
+    let s = fit(0, 0);
+    let bx = Math.round((W - w * s) / 2), by = Math.round((H - h * s) / 2);
+    // сараю нужно место на лугу: если со всех сторон тесно — чуть уменьшаем поле и сдвигаем его
+    if (Math.max(W - w * s, H - h * s) / 2 / s < 1.1) {
+      const R = 1.3, sV = fit(0, R), sH = fit(R, 0);
+      if (sV >= sH) { s = sV; bx = Math.round((W - w * s) / 2); by = Math.round((H - (h + R) * s) / 2); }
+      else { s = sH; bx = Math.round((W - (w + R) * s) / 2); by = Math.round((H - h * s) / 2); }
+    }
     this.s = s;
-    this.bx = Math.round((W - w * s) / 2);
-    this.by = Math.round((H - h * s) / 2);
+    this.bx = bx;
+    this.by = by;
     this.spriteSize = Math.round(s * dpr);
+    this.yard = this.layoutYard();
+    this.barnImg = this.renderBarn();
     this.bg = this.renderBackground();
+  }
+
+  // Дорожка вокруг загона и сарай на самом широком поле луга. Координаты — в клетках поля.
+  layoutYard() {
+    const { W, H, s, bx, by } = this;
+    const { w, h } = this.level;
+    const m = { bottom: (H - by - h * s) / s, top: by / s, right: (W - bx - w * s) / s, left: bx / s };
+    const off = k => clamp(m[k] * 0.42, 0.3, 0.55);
+    const ring = { x0: -off('left'), y0: -off('top'), x1: w + off('right'), y1: h + off('bottom') };
+    ring.rc = 0.5;
+    this.buildRing(ring);
+    let side = 'bottom';
+    for (const k of ['top', 'right', 'left']) if (m[k] > m[side] + 0.05) side = k;
+    const n = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0] }[side];
+    const horiz = side === 'top' || side === 'bottom';
+    const along = horiz ? w : h;
+    const ro = off(side);
+    const D = clamp(m[side] - ro - 0.28 - 8 / s, 0.8, 1.7);
+    const L = Math.min(D * 1.45, Math.max(along * 0.8, D * 1.1), 2.6);
+    const dist = ro + 0.28 + D / 2;
+    const cx = horiz ? w / 2 : (side === 'right' ? w + dist : -dist);
+    const cy = horiz ? (side === 'bottom' ? h + dist : -dist) : h / 2;
+    const door = { x: cx - n[0] * D / 2, y: cy - n[1] * D / 2 };
+    const inside = { x: door.x + n[0] * 0.45, y: door.y + n[1] * 0.45 };
+    const ringPt = horiz ? { x: cx, y: side === 'bottom' ? ring.y1 : ring.y0 } : { x: side === 'right' ? ring.x1 : ring.x0, y: cy };
+    const rot = { bottom: 0, top: Math.PI, right: -Math.PI / 2, left: Math.PI / 2 }[side];
+    return { ring, side, n, L, D, cx, cy, door, inside, ringP: this.ringProject(ringPt, ring), rot };
+  }
+
+  // Скруглённый прямоугольник дорожки как ломаная с длиной дуги — для движения по кругу.
+  buildRing(r) {
+    const { x0, y0, x1, y1, rc } = r;
+    const pts = [];
+    const line = (ax, ay, bx2, by2) => { const n = Math.max(1, Math.ceil(Math.hypot(bx2 - ax, by2 - ay) / 0.05)); for (let i = 0; i < n; i++) pts.push({ x: ax + (bx2 - ax) * i / n, y: ay + (by2 - ay) * i / n }); };
+    const arc = (cx, cy, a0) => { for (let i = 0; i < 10; i++) { const a = a0 + (i / 10) * Math.PI / 2; pts.push({ x: cx + Math.cos(a) * rc, y: cy + Math.sin(a) * rc }); } };
+    line(x0 + rc, y0, x1 - rc, y0); arc(x1 - rc, y0 + rc, -Math.PI / 2);
+    line(x1, y0 + rc, x1, y1 - rc); arc(x1 - rc, y1 - rc, 0);
+    line(x1 - rc, y1, x0 + rc, y1); arc(x0 + rc, y1 - rc, Math.PI / 2);
+    line(x0, y1 - rc, x0, y0 + rc); arc(x0 + rc, y0 + rc, Math.PI);
+    const cum = [0];
+    for (let i = 1; i <= pts.length; i++) { const p = pts[i % pts.length], q = pts[i - 1]; cum.push(cum[i - 1] + Math.hypot(p.x - q.x, p.y - q.y)); }
+    r.pts = pts; r.cum = cum; r.P = cum[pts.length];
+  }
+
+  ringAt(p, r = this.yard.ring) {
+    p = ((p % r.P) + r.P) % r.P;
+    let lo = 0, hi = r.pts.length;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (r.cum[mid] <= p) lo = mid; else hi = mid; }
+    const a = r.pts[lo], b = r.pts[(lo + 1) % r.pts.length];
+    const k = (p - r.cum[lo]) / Math.max(1e-6, r.cum[lo + 1] - r.cum[lo]);
+    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+  }
+
+  ringProject(pt, r = this.yard.ring) {
+    let best = 0, bd = Infinity;
+    r.pts.forEach((q, i) => { const d = (q.x - pt.x) ** 2 + (q.y - pt.y) ** 2; if (d < bd) { bd = d; best = i; } });
+    return r.cum[best];
+  }
+
+  // Путь ушедшего животного: прямо из загона, прыжок через забор, вдоль забора — в сарай.
+  buildRoute(a) {
+    const Y = this.yard, R = Y.ring;
+    const dx = DX[a.dir], dy = DY[a.dir];
+    const S = { x: a.cx, y: a.cy };
+    const line = a.dir === 0 ? S.y - R.y0 : a.dir === 2 ? R.y1 - S.y : a.dir === 1 ? R.x1 - S.x : S.x - R.x0;
+    const straight = Math.max(0.5, line - 0.3);
+    const pts = [];
+    const n = Math.max(1, Math.ceil(straight / 0.5));
+    for (let i = 0; i <= n; i++) pts.push({ x: S.x + dx * straight * i / n, y: S.y + dy * straight * i / n });
+    const p0 = this.ringProject({ x: S.x + dx * line, y: S.y + dy * line });
+    const fwd = (((Y.ringP - p0) % R.P) + R.P) % R.P;
+    const sign = fwd <= R.P / 2 ? 1 : -1;
+    const len = sign > 0 ? fwd : R.P - fwd;
+    if (len > 0.9) {
+      const k = Math.ceil((len - 0.4) / 0.55);
+      for (let i = 0; i <= k; i++) pts.push(this.ringAt(p0 + sign * (0.4 + (len - 0.4) * i / k)));
+    }
+    pts.push(Y.door, Y.inside);
+    return makePath(pts, straight);
+  }
+
+  renderBarn() {
+    const { s, dpr } = this;
+    const Y = this.yard, T = currentTheme();
+    const size = Math.ceil((Math.max(Y.L, Y.D) + 1.4) * s * dpr);
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    g.translate(size / 2, size / 2);
+    g.scale(s * dpr, s * dpr);
+    g.save();
+    g.translate(0.06, 0.1); g.rotate(Y.rot);
+    g.fillStyle = T.shadow;
+    g.beginPath(); g.roundRect(-Y.L / 2, -Y.D / 2, Y.L, Y.D, 0.12); g.fill();
+    g.restore();
+    g.rotate(Y.rot);
+    drawBarn(g, Y.L, Y.D, T);
+    return c;
   }
 
   renderBackground() {
@@ -142,6 +253,15 @@ export class Game {
         g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x - 4, y - 5); g.moveTo(x, y); g.lineTo(x, y - 7); g.moveTo(x + 3, y); g.lineTo(x + 4.5, y - 5); g.stroke();
       }
     }
+    // утоптанная дорожка вокруг загона и к сараю
+    const Y = this.yard, R = Y.ring;
+    g.save();
+    g.globalAlpha = 0.55;
+    g.strokeStyle = T.lane; g.lineWidth = s * 0.36; g.lineJoin = 'round'; g.lineCap = 'round';
+    g.beginPath(); g.roundRect(bx + R.x0 * s, by + R.y0 * s, (R.x1 - R.x0) * s, (R.y1 - R.y0) * s, R.rc * s); g.stroke();
+    const rp = this.ringAt(Y.ringP);
+    g.beginPath(); g.moveTo(bx + rp.x * s, by + rp.y * s); g.lineTo(bx + Y.door.x * s, by + Y.door.y * s); g.stroke();
+    g.restore();
     // земля загона
     const pad = s * 0.16;
     g.fillStyle = T.shadow;
@@ -151,6 +271,19 @@ export class Game {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       g.fillStyle = (x + y) % 2 ? T.tiles[1] : T.tiles[0];
       g.beginPath(); g.roundRect(bx + x * s + 1.5, by + y * s + 1.5, s - 3, s - 3, s * 0.18); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,0.13)'; g.lineWidth = Math.max(1, s * 0.03);
+      g.beginPath(); g.moveTo(bx + x * s + s * 0.2, by + y * s + s * 0.08); g.lineTo(bx + x * s + s * 0.8, by + y * s + s * 0.08); g.stroke();
+      // травинки и камушки на плитках
+      const r3 = rng();
+      const tx = bx + (x + 0.2 + rng() * 0.6) * s, ty = by + (y + 0.25 + rng() * 0.55) * s;
+      if (r3 < 0.35) {
+        g.strokeStyle = T.grass; g.lineWidth = Math.max(1, s * 0.025); g.lineCap = 'round';
+        g.beginPath(); g.moveTo(tx - s * 0.05, ty); g.lineTo(tx - s * 0.07, ty - s * 0.09); g.moveTo(tx, ty); g.lineTo(tx, ty - s * 0.12); g.moveTo(tx + s * 0.05, ty); g.lineTo(tx + s * 0.08, ty - s * 0.08); g.stroke();
+      } else if (r3 < 0.5) {
+        g.fillStyle = 'rgba(255,255,255,0.18)';
+        g.beginPath(); g.ellipse(tx, ty, s * 0.045, s * 0.032, 0, 0, TAU); g.fill();
+        g.beginPath(); g.ellipse(tx + s * 0.07, ty + s * 0.03, s * 0.028, s * 0.02, 0, 0, TAU); g.fill();
+      }
     }
     // тропинки волков
     for (const wf of this.wolves) {
@@ -290,7 +423,9 @@ export class Game {
     a.busy = true;
     a.mv = mv;
     if (exit) {
-      a.anim = { kind: 'exit', t: 0, sx: a.cx, sy: a.cy, dist, fadeFrom: res.steps + t.len - 0.2 };
+      const route = this.buildRoute(a);
+      const cruise = clamp((route.L - route.straight) / 1.6, t.speed * 0.85, 17);
+      a.anim = { kind: 'exit', t: 0, d: 0, v: 0, i: 0, gait: 0, route, cruise, far: 0 };
       voiceOf(a.type)();
       const now = performance.now();
       this.combo = now - this.lastExit < 1400 ? this.combo + 1 : 1;
@@ -319,6 +454,7 @@ export class Game {
     else for (const [x, y] of mv.destCells) this.occ[y * w + x] = a.id;
     a.pending = false;
     mv.pending = false;
+    if (mv.exit) this.emitState();
   }
 
   turnDuck(a) {
@@ -390,6 +526,7 @@ export class Game {
     if (!snap) return false;
     this.level.animals.forEach((a, i) => {
       const v = snap[i];
+      if (a.gone && v.gone) return; // уже ушло — пусть добегает до сарая
       const back = a.gone && !v.gone;
       a.x = v.x; a.y = v.y; a.dir = v.dir; a.gone = v.gone; a.sleep = v.sleep;
       a.anim = null; a.busy = false; a.pending = false; a.mv = null;
@@ -519,18 +656,37 @@ export class Game {
       const t = TYPES[a.type];
       if (an.kind === 'exit') {
         exiting++;
-        const sp = t.speed;
-        const d = Math.min(an.dist, sp * an.t * an.t / (an.t + 0.12));
-        a.cx = an.sx + DX[a.dir] * d;
-        a.cy = an.sy + DY[a.dir] * d;
-        a.alpha = clamp(1 - (d - an.fadeFrom) / 1.2, 0, 1);
-        a.lift = t.jumpsHay ? this.hopOverHay(a) : 0;
-        if (Math.floor(d * 2) !== an.stepTick) { an.stepTick = Math.floor(d * 2); if (Math.random() < 0.5) this.particles.push({ x: a.cx - DX[a.dir] * 0.3, y: a.cy - DY[a.dir] * 0.3, vx: 0, vy: 0, life: 0, max: 0.35, r: 0.07, color: 'rgba(255,255,255,0.6)' }); }
-        if (this.checkWolf(a, d)) continue;
-        if (d >= an.dist) { a.anim = null; a.done = true; }
+        const R = an.route;
+        const straight = an.d < R.straight;
+        const target = straight ? t.speed : an.cruise;
+        an.v += clamp(target - an.v, -t.speed * 6 * dt, t.speed * 7 * dt);
+        an.d = Math.min(R.L, an.d + an.v * dt);
+        an.gait += an.v * dt * 1.6;
+        const p = pathAt(R, an);
+        a.cx = p.x; a.cy = p.y;
+        if (!straight) {
+          let to = p.ang;
+          while (to - a.rot > Math.PI) to -= TAU;
+          while (to - a.rot < -Math.PI) to += TAU;
+          a.rot += (to - a.rot) * Math.min(1, dt * 16);
+        }
+        // насколько животное за забором: дальше — мельче, на заборе — прыжок
+        const out = Math.max(-a.cx, a.cx - this.level.w, -a.cy, a.cy - this.level.h);
+        an.far = clamp((out + 0.1) / 0.6, 0, 1);
+        const hop = Math.abs(out) < 0.28 ? Math.cos(out / 0.28 * Math.PI / 2) * 0.3 : 0;
+        a.lift = Math.max(hop, t.jumpsHay && straight ? this.hopOverHay(a) : 0);
+        a.alpha = clamp((R.L - an.d) / 0.5, 0, 1);
+        if (Math.floor(an.d * 2) !== an.stepTick) {
+          an.stepTick = Math.floor(an.d * 2);
+          if (Math.random() < 0.55) this.particles.push({ x: a.cx - Math.sin(a.rot) * 0.3, y: a.cy + Math.cos(a.rot) * 0.3, vx: 0, vy: 0, life: 0, max: 0.35, r: 0.07 * (1 - an.far * 0.4), color: 'rgba(255,255,255,0.6)' });
+        }
+        if (straight) { if (this.checkWolf(a, an.d)) continue; }
+        else if (a.mv && a.mv.pending) this.commitMove(a, a.mv);
+        if (an.d >= R.L) { a.anim = null; a.done = true; a.lift = 0; this.barnArrive(); }
       } else if (an.kind === 'slide') {
         const sp = t.speed * 0.8;
         const d = Math.min(an.dist, sp * an.t * an.t / (an.t + 0.1));
+        an.gait = d * 1.6;
         a.cx = an.sx + DX[a.dir] * d;
         a.cy = an.sy + DY[a.dir] * d;
         a.lift = t.jumpsHay ? this.hopOverHay(a) : 0;
@@ -557,9 +713,10 @@ export class Game {
           a.busy = false;
         }
       } else if (an.kind === 'settle') {
-        if (an.t > 0.18) a.anim = null;
+        if (an.t > 0.3) a.anim = null;
       } else if (an.kind === 'scared') {
         const k = clamp(an.t / 0.4, 0, 1);
+        an.gait = an.t * 14;
         const c = centerOf(a);
         const e = 1 - Math.pow(1 - k, 3);
         a.cx = an.fx + (c.x - an.fx) * e;
@@ -574,6 +731,7 @@ export class Game {
       } else if (an.kind === 'bump') {
         const sp = t.speed * 0.9;
         const tOut = Math.max(0.09, an.dist / sp);
+        an.tOut = tOut;
         let d;
         if (an.t < tOut) d = an.dist * (an.t / tOut);
         else {
@@ -611,7 +769,9 @@ export class Game {
         }
       }
     }
-    for (const p of this.particles) { p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.9; p.vy *= 0.9; }
+    for (const p of this.particles) { p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.9; p.vy *= 0.9; if (p.g) p.vy += p.g * dt; }
+    this.barnBounce = Math.max(0, this.barnBounce - dt * 2.5);
+    this.updateAmbient(dt);
     this.particles = this.particles.filter(p => p.life < p.max);
     for (const f of this.floaters) { f.life += dt; f.y -= dt * 0.8; }
     this.floaters = this.floaters.filter(f => f.life < f.max);
@@ -619,12 +779,149 @@ export class Game {
 
     if (!this.finished && animals.every(a => a.gone) && exiting === 0 && animals.every(a => !a.anim)) {
       this.finished = true;
-      this.winTimer = setTimeout(() => { if (!this.destroyed) this.hooks.onWin({ mistakes: this.mistakes, wasted: this.wasted, stars: this.starsNow(), comboCoins: this.comboCoins }); }, 250);
+      this.barnParty();
+      this.winTimer = setTimeout(() => { if (!this.destroyed) this.hooks.onWin({ mistakes: this.mistakes, wasted: this.wasted, stars: this.starsNow(), comboCoins: this.comboCoins }); }, 650);
     }
     // тупик: никто не может сдвинуться
     if (!this.finished && !this.locked && !this.stuckShown && this.left > 0 && !animals.some(a => !a.done && (a.busy || a.anim)) && !this.anyMove()) {
       this.stuckShown = true;
       this.hooks.onStuck();
+    }
+  }
+
+  // ---------- сарай ----------
+  barnArrive() {
+    const Y = this.yard;
+    this.barnBounce = 1;
+    sfx.barn();
+    for (let i = 0; i < 3; i++) {
+      const a = Math.random() * TAU;
+      this.particles.push({ x: Y.door.x, y: Y.door.y, vx: Math.cos(a) * 0.8, vy: Math.sin(a) * 0.8, life: 0, max: 0.4, r: 0.05, color: 'rgba(255,245,220,0.8)' });
+    }
+  }
+
+  // Все дома: из сарая летит конфетти.
+  barnParty() {
+    const Y = this.yard;
+    this.barnBounce = 1;
+    if (this.reducedMotion) return;
+    const cols = ['#ffd23d', '#ff7aa2', '#7ad0ff', '#9be37a', '#ffffff'];
+    for (let i = 0; i < 26; i++) {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.2;
+      const v = 2.5 + Math.random() * 3.5;
+      this.particles.push({ x: Y.cx, y: Y.cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 6, life: 0, max: 0.9 + Math.random() * 0.5, r: 0.05 + Math.random() * 0.05, color: cols[i % cols.length] });
+    }
+  }
+
+  drawBarnSprite() {
+    const { ctx, s, bx, by, dpr } = this;
+    const Y = this.yard, T = currentTheme();
+    const b = this.barnBounce;
+    const sc = 1 + Math.sin(b * Math.PI * 3) * b * 0.05;
+    const px = bx + Y.cx * s, py = by + Y.cy * s;
+    const img = this.barnImg;
+    if (T.lantern) {
+      const tx = Y.n[1], ty = -Y.n[0];
+      const lx = bx + (Y.door.x + tx * 0.5) * s, ly = by + (Y.door.y + ty * 0.5) * s;
+      const fl = 0.8 + Math.sin(this.time * 9) * 0.06 + Math.sin(this.time * 23) * 0.04;
+      const gr = ctx.createRadialGradient(lx, ly, 0, lx, ly, s * 0.9 * fl);
+      gr.addColorStop(0, 'rgba(255,214,120,0.45)'); gr.addColorStop(1, 'rgba(255,214,120,0)');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(lx, ly, s * 0.9 * fl, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#fff1b8'; ctx.beginPath(); ctx.arc(lx, ly, s * 0.07, 0, TAU); ctx.fill();
+    }
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(sc, sc);
+    ctx.drawImage(img, -img.width / dpr / 2, -img.height / dpr / 2, img.width / dpr, img.height / dpr);
+    // флюгер на башенке крутится от ветра
+    const ang = Y.rot + Math.sin(this.time * 0.6) * 0.7 + Math.sin(this.time * 1.7) * 0.15;
+    const l = s * 0.2 * Math.min(1, Y.D / 1.3);
+    ctx.rotate(ang);
+    ctx.strokeStyle = '#3b3440'; ctx.fillStyle = '#3b3440'; ctx.lineWidth = Math.max(1.2, s * 0.03); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, l); ctx.lineTo(0, -l); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -l - s * 0.07); ctx.lineTo(s * 0.05, -l + s * 0.02); ctx.lineTo(-s * 0.05, -l + s * 0.02); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, l); ctx.lineTo(s * 0.07, l + s * 0.05); ctx.lineTo(0, l - s * 0.06); ctx.lineTo(-s * 0.07, l + s * 0.05); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffd23d'; ctx.beginPath(); ctx.arc(0, 0, s * 0.04, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
+  // ---------- живность над полем (по теме) ----------
+  initAmbient() {
+    const kind = this.reducedMotion ? null : (currentTheme().ambient || 'butterfly');
+    const count = { butterfly: 3, petal: 10, leaf: 8, snow: 30, firefly: 12 }[kind] || 0;
+    this.ambKind = kind;
+    this.amb = [];
+    for (let i = 0; i < count; i++) this.amb.push(this.spawnAmb(true));
+  }
+
+  spawnAmb(anywhere) {
+    const r = Math.random;
+    return { x: r() * this.W, y: anywhere ? r() * this.H : -12, ph: r() * TAU, sz: 0.6 + r() * 0.6, c: Math.floor(r() * 4), a: r() * TAU };
+  }
+
+  updateAmbient(dt) {
+    const { W, H, time } = this;
+    const k = this.ambKind;
+    for (let i = 0; i < this.amb.length; i++) {
+      const p = this.amb[i];
+      if (k === 'butterfly' || k === 'firefly') {
+        const v = k === 'butterfly' ? 38 * p.sz : 12;
+        p.a += Math.sin(time * 0.7 + p.ph) * (k === 'butterfly' ? 1.8 : 1) * dt;
+        p.x += Math.cos(p.a) * v * dt; p.y += Math.sin(p.a) * v * dt;
+        if (p.x < -20) p.x = W + 20; else if (p.x > W + 20) p.x = -20;
+        if (p.y < -20) p.y = H + 20; else if (p.y > H + 20) p.y = -20;
+      } else {
+        const fall = k === 'snow' ? 14 + 18 * p.sz : 20 + 16 * p.sz;
+        p.y += fall * dt;
+        p.x += (Math.sin(time * (k === 'snow' ? 0.9 : 1.4) + p.ph) * (k === 'snow' ? 10 : 22) + 6) * dt;
+        p.a += dt * (1.2 + p.sz);
+        if (p.y > H + 12 || p.x > W + 20) this.amb[i] = this.spawnAmb(false);
+      }
+    }
+  }
+
+  drawAmbient() {
+    const { ctx, s, time } = this;
+    const k = this.ambKind;
+    if (!k) return;
+    const T = currentTheme();
+    for (const p of this.amb) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      if (k === 'butterfly') {
+        const u = Math.max(5, s * 0.17) * p.sz;
+        const flap = 0.25 + 0.75 * Math.abs(Math.sin(time * 13 + p.ph));
+        ctx.rotate(p.a + Math.PI / 2);
+        ctx.fillStyle = T.flowers[p.c] === '#ffffff' ? '#ffd1dc' : T.flowers[p.c];
+        for (const sd of [-1, 1]) {
+          ctx.beginPath(); ctx.ellipse(sd * u * 0.5 * flap, -u * 0.15, u * 0.5 * flap + 0.5, u * 0.55, 0, 0, TAU); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(sd * u * 0.35 * flap, u * 0.4, u * 0.32 * flap + 0.4, u * 0.35, 0, 0, TAU); ctx.fill();
+        }
+        ctx.fillStyle = '#3b3440';
+        ctx.beginPath(); ctx.ellipse(0, 0.1 * u, u * 0.1, u * 0.55, 0, 0, TAU); ctx.fill();
+      } else if (k === 'petal' || k === 'leaf') {
+        const u = Math.max(3, s * 0.07) * p.sz;
+        ctx.rotate(p.a);
+        ctx.scale(Math.abs(Math.sin(time * 2.6 + p.ph)) * 0.8 + 0.2, 1);
+        ctx.fillStyle = T.flowers[p.c];
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        if (k === 'leaf') { ctx.moveTo(0, -u * 1.2); ctx.quadraticCurveTo(u, 0, 0, u * 1.2); ctx.quadraticCurveTo(-u, 0, 0, -u * 1.2); }
+        else ctx.ellipse(0, 0, u * 0.7, u, 0, 0, TAU);
+        ctx.fill();
+      } else if (k === 'snow') {
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(0, 0, 1.2 + p.sz * 1.8, 0, TAU); ctx.fill();
+      } else if (k === 'firefly') {
+        const gl = 0.5 + 0.5 * Math.sin(time * 2.6 + p.ph * 3);
+        ctx.globalAlpha = 0.25 * gl;
+        ctx.fillStyle = '#fff3a0';
+        ctx.beginPath(); ctx.arc(0, 0, 7 * p.sz + 3, 0, TAU); ctx.fill();
+        ctx.globalAlpha = 0.4 + 0.6 * gl;
+        ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
     }
   }
 
@@ -730,20 +1027,45 @@ export class Game {
       }
     }
 
+    let barnDrawn = false;
     for (const a of animals) {
       const t = TYPES[a.type];
-      const sp = sprite(a.type, this.spriteSize, a.sleep ? 'sleep' : '');
+      const an = a.anim;
+      // сарай рисуем поверх стоящих, но под бегущими к нему — они «заходят» в двери
+      if (!barnDrawn && an && an.kind === 'exit') { this.drawBarnSprite(); barnDrawn = true; }
+      let variant = '';
+      if (a.sleep) variant = 'sleep';
+      else if (an && (an.kind === 'exit' || an.kind === 'slide' || an.kind === 'scared')) variant = Math.floor(an.gait || 0) % 2 ? 'run1' : 'run2';
+      else if (!an) {
+        const per = 3.1 + (a.id % 5) * 0.55;
+        if ((this.time + a.id * 1.37) % per < 0.13) variant = 'blink';
+      }
+      const sp = sprite(a.type, this.spriteSize, variant);
       let px = bx + a.cx * s, py = by + a.cy * s;
       let rot = a.rot;
       let scale = a.scale * (0.6 + 0.4 * easeOutBack(a.appear));
-      const an = a.anim;
+      let sq = 0; // >0 — тянется вдоль тела, <0 — сплющивается
       if (an && an.kind === 'shake') px += Math.sin(an.t * 60) * s * 0.06 * (1 - an.t / 0.35);
       if (an && an.kind === 'exit') {
-        const bob = Math.abs(Math.sin(an.t * t.speed * 1.6));
-        scale *= 1 + bob * 0.05;
-        rot += Math.sin(an.t * t.speed * 1.6) * 0.06;
+        const ph = an.gait * Math.PI;
+        scale *= (1 + Math.abs(Math.sin(ph)) * 0.05) * (1 - 0.3 * an.far) * (0.55 + 0.45 * a.alpha);
+        rot += Math.sin(ph) * 0.07;
+        sq = 0.14 * Math.max(0, 1 - an.t / 0.18);
+      } else if (an && an.kind === 'slide') {
+        sq = 0.1 * Math.max(0, 1 - an.t / 0.15);
+      } else if (an && an.kind === 'settle') {
+        const k = clamp(an.t / 0.3, 0, 1);
+        sq = -0.2 * (1 - k) * Math.cos(k * Math.PI * 2.5);
+      } else if (an && an.kind === 'bump' && an.hit) {
+        const k = clamp((an.t - an.tOut) / 0.3, 0, 1);
+        sq = -0.15 * (1 - k) * Math.cos(k * Math.PI * 2.5);
+      } else if (an && an.kind === 'wake') {
+        sq = 0.16 * Math.sin(clamp(an.t / 0.3, 0, 1) * Math.PI);
       } else if (!an && !a.sleep) {
         scale *= 1 + Math.sin(this.time * 2.4 + a.id * 1.7) * 0.018;
+        // иногда оглядывается
+        const g = (this.time * 0.19 + a.id * 0.618) % 1;
+        if (g < 0.07) rot += Math.sin(g / 0.07 * TAU) * 0.12;
       }
       scale *= 1 + a.lift;
       if (this.hint && this.hint.id === a.id) scale *= 1.06 + Math.sin(this.hint.t * 7) * 0.04;
@@ -751,7 +1073,7 @@ export class Game {
       ctx.globalAlpha = a.alpha;
       ctx.translate(px, py - a.lift * s * 0.6);
       ctx.rotate(rot);
-      ctx.scale(scale, scale);
+      ctx.scale(scale * (1 - sq * 0.6), scale * (1 + sq));
       const pivot = (t.len - 1) / 2 * s;
       ctx.drawImage(sp.canvas, -sp.ox / dpr, -sp.oy / dpr - pivot, sp.canvas.width / dpr, sp.canvas.height / dpr);
       ctx.restore();
@@ -771,10 +1093,12 @@ export class Game {
       }
     }
 
+    if (!barnDrawn) this.drawBarnSprite();
+
     for (const wf of this.wolves) {
       const p = this.wolfPos(wf);
-      const sp = sprite('wolf', this.spriteSize);
       const moving = wf.pause <= 0 && wf.growl <= 0.3;
+      const sp = sprite('wolf', this.spriteSize, moving ? (Math.floor(this.time * 9) % 2 ? 'run1' : 'run2') : '');
       const bob = moving ? Math.sin(this.time * 14) * 0.04 : 0;
       const growl = wf.growl > 0 ? 1 + Math.sin(this.time * 40) * 0.05 + 0.08 : 1;
       ctx.save();
@@ -799,6 +1123,7 @@ export class Game {
       ctx.beginPath(); ctx.arc(bx + p.x * s, by + p.y * s, p.r * s * (0.6 + 0.6 * (1 - k)), 0, TAU); ctx.fill();
     }
     ctx.globalAlpha = 1;
+    this.drawAmbient();
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const f of this.floaters) {
       const k = f.life / f.max;
@@ -822,4 +1147,40 @@ function wolfRot(wf) {
 function centerOf(a) {
   const len = TYPES[a.type].len;
   return { x: a.x + 0.5 - DX[a.dir] * (len - 1) / 2, y: a.y + 0.5 - DY[a.dir] * (len - 1) / 2 };
+}
+
+// Плавный путь через точки (центростремительный Catmull-Rom), размеченный по длине.
+function makePath(raw, straight) {
+  const P = [raw[0]];
+  for (const q of raw.slice(1)) { const l = P[P.length - 1]; if (Math.hypot(q.x - l.x, q.y - l.y) > 0.05) P.push(q); }
+  const ext = (a, b) => ({ x: 2 * a.x - b.x, y: 2 * a.y - b.y });
+  const xs = [P[0].x], ys = [P[0].y];
+  for (let i = 0; i < P.length - 1; i++) {
+    const p0 = P[i - 1] || ext(P[i], P[i + 1]), p1 = P[i], p2 = P[i + 1], p3 = P[i + 2] || ext(P[i + 1], P[i]);
+    const n = Math.max(2, Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y) / 0.06));
+    for (let k = 1; k <= n; k++) { const q = catmull(p0, p1, p2, p3, k / n); xs.push(q.x); ys.push(q.y); }
+  }
+  const cum = [0];
+  for (let i = 1; i < xs.length; i++) cum.push(cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]));
+  return { xs, ys, cum, L: cum[cum.length - 1], straight };
+}
+
+function catmull(p0, p1, p2, p3, u) {
+  const d = (a, b) => Math.max(1e-4, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
+  const t0 = 0, t1 = t0 + d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3);
+  const t = t1 + (t2 - t1) * u;
+  const mix = (a, b, ta, tb) => ({ x: (a.x * (tb - t) + b.x * (t - ta)) / (tb - ta), y: (a.y * (tb - t) + b.y * (t - ta)) / (tb - ta) });
+  const A1 = mix(p0, p1, t0, t1), A2 = mix(p1, p2, t1, t2), A3 = mix(p2, p3, t2, t3);
+  const B1 = mix(A1, A2, t0, t2), B2 = mix(A2, A3, t1, t3);
+  return mix(B1, B2, t1, t2);
+}
+
+// Точка и направление пути на пройденной дистанции an.d (индекс an.i только растёт).
+function pathAt(R, an) {
+  const { xs, ys, cum } = R;
+  while (an.i < cum.length - 2 && cum[an.i + 1] < an.d) an.i++;
+  const i = an.i, j = Math.min(i + 1, cum.length - 1);
+  const k = clamp((an.d - cum[i]) / Math.max(1e-6, cum[j] - cum[i]), 0, 1);
+  const tx = xs[j] - xs[i], ty = ys[j] - ys[i];
+  return { x: xs[i] + tx * k, y: ys[i] + ty * k, ang: Math.atan2(tx, -ty) };
 }

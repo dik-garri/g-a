@@ -92,6 +92,7 @@ export const sfx = {
     voice({ freq: 300, to: 90, type: 'sine', dur: 0.25, vol: 0.14 });
     voice({ freq: 900, to: 400, type: 'triangle', dur: 0.12, vol: 0.04, delay: 0.04 });
   },
+  barn() { voice({ freq: jitter(260, 0.12), to: 170, type: 'triangle', dur: 0.08, vol: 0.045 }); },
   undo() { voice({ freq: 700, to: 420, type: 'triangle', dur: 0.16, vol: 0.08 }); },
   harvest() { [660, 880, 1100].forEach((f, i) => voice({ freq: f, type: 'triangle', dur: 0.12, vol: 0.07, delay: i * 0.06 })); },
 };

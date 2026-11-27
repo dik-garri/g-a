@@ -45,6 +45,11 @@ function eyes(ctx, y, dx, r = 0.045, closed = false) {
   }
 }
 
+// Ножки с учётом шага: левая и правая пара сдвигаются навстречу друг другу.
+function legs(ctx, pts, rx, ry, color, step) {
+  for (const [x, y] of pts) ellipse(ctx, x, y - Math.sign(x) * step * 0.07, rx, ry, color);
+}
+
 function arrowMark(ctx, y, color = 'rgba(70,50,40,0.38)') {
   ctx.beginPath();
   ctx.moveTo(0, y - 0.09);
@@ -58,10 +63,10 @@ function arrowMark(ctx, y, color = 'rgba(70,50,40,0.38)') {
   ctx.fillStyle = color; ctx.fill();
 }
 
-function drawSheep(ctx) {
+function drawSheep(ctx, o) {
   shadow(ctx, 0, 0.06, 0.38, 0.38);
   // ножки-копытца, выглядывающие из шерсти
-  for (const [x, y] of [[-0.2, -0.12], [0.2, -0.12], [-0.2, 0.3], [0.2, 0.3]]) ellipse(ctx, x, y, 0.055, 0.06, C.sheepFace);
+  legs(ctx, [[-0.2, -0.12], [0.2, -0.12], [-0.2, 0.3], [0.2, 0.3]], 0.055, 0.06, C.sheepFace, o.step);
   const g = ctx.createRadialGradient(-0.1, -0.02, 0.05, 0, 0.08, 0.42);
   g.addColorStop(0, C.wool); g.addColorStop(1, C.woolShade);
   const puffs = [[0, 0.08, 0.27]];
@@ -82,13 +87,14 @@ function drawSheep(ctx) {
   // мордочка
   ellipse(ctx, 0, -0.3, 0.14, 0.16, C.sheepFace);
   for (const [x, y, r] of [[-0.06, -0.18, 0.06], [0.06, -0.18, 0.06], [0, -0.2, 0.065]]) ellipse(ctx, x, y, r, r, C.wool);
-  eyes(ctx, -0.33, 0.06, 0.042);
+  eyes(ctx, -0.33, 0.06, 0.042, o.closed);
   ellipse(ctx, -0.07, -0.4, 0.03, 0.018, C.pink);
   ellipse(ctx, 0.07, -0.4, 0.03, 0.018, C.pink);
 }
 
-function drawCow(ctx) {
+function drawCow(ctx, o) {
   shadow(ctx, 0, 0.55, 0.38, 0.92);
+  legs(ctx, [[-0.3, 0.05], [0.3, 0.05], [-0.3, 1.18], [0.3, 1.18]], 0.07, 0.08, '#3b3236', o.step);
   // тело
   ctx.beginPath();
   ctx.roundRect(-0.36, -0.12, 0.72, 1.5, 0.3);
@@ -125,11 +131,12 @@ function drawCow(ctx) {
   ctx.fillStyle = C.pink; ctx.fill();
   ellipse(ctx, -0.06, -0.41, 0.025, 0.02, C.pinkDeep);
   ellipse(ctx, 0.06, -0.41, 0.025, 0.02, C.pinkDeep);
-  eyes(ctx, -0.28, 0.085, 0.045);
+  eyes(ctx, -0.28, 0.085, 0.045, o.closed);
 }
 
-function drawChicken(ctx) {
+function drawChicken(ctx, o) {
   shadow(ctx, 0, 0.06, 0.28, 0.3);
+  legs(ctx, [[-0.1, 0.27], [0.1, 0.27]], 0.05, 0.04, C.beak, o.step * 1.4);
   // хвостовые перья
   for (const [x, r] of [[-0.08, 0.3], [0, 0], [0.08, -0.3]]) ellipse(ctx, x, 0.3, 0.06, 0.12, '#efe5d1', r);
   const g = ctx.createRadialGradient(-0.06, -0.02, 0.03, 0, 0.05, 0.3);
@@ -143,12 +150,12 @@ function drawChicken(ctx) {
   for (const [x, y, r] of [[-0.04, -0.32, 0.04], [0.02, -0.34, 0.045], [0.06, -0.3, 0.035]]) ellipse(ctx, x, y, r, r, C.comb);
   ctx.beginPath(); ctx.moveTo(-0.045, -0.3); ctx.lineTo(0.045, -0.3); ctx.lineTo(0, -0.4); ctx.closePath();
   ctx.fillStyle = C.beak; ctx.fill();
-  eyes(ctx, -0.22, 0.07, 0.035);
+  eyes(ctx, -0.22, 0.07, 0.035, o.closed);
 }
 
-function drawGoat(ctx) {
+function drawGoat(ctx, o) {
   shadow(ctx, 0, 0.08, 0.33, 0.38);
-  for (const [x, y] of [[-0.18, -0.1], [0.18, -0.1], [-0.18, 0.32], [0.18, 0.32]]) ellipse(ctx, x, y, 0.05, 0.06, '#6d5a45');
+  legs(ctx, [[-0.18, -0.1], [0.18, -0.1], [-0.18, 0.32], [0.18, 0.32]], 0.05, 0.06, '#6d5a45', o.step);
   const g = ctx.createRadialGradient(-0.08, 0, 0.05, 0, 0.1, 0.4);
   g.addColorStop(0, '#ead9bd'); g.addColorStop(1, C.goat);
   ctx.beginPath(); ctx.roundRect(-0.27, -0.12, 0.54, 0.56, 0.22);
@@ -169,12 +176,12 @@ function drawGoat(ctx) {
   ctx.beginPath(); ctx.moveTo(-0.04, -0.4); ctx.lineTo(0.04, -0.4); ctx.lineTo(0, -0.5); ctx.closePath();
   ctx.fillStyle = '#f7f0e2'; ctx.fill();
   ellipse(ctx, 0, -0.38, 0.07, 0.04, '#d8a99a');
-  eyes(ctx, -0.3, 0.065, 0.04);
+  eyes(ctx, -0.3, 0.065, 0.04, o.closed);
 }
 
-function drawPig(ctx, sleeping) {
+function drawPig(ctx, o) {
   shadow(ctx, 0, 0.07, 0.36, 0.38);
-  for (const [x, y] of [[-0.2, -0.1], [0.2, -0.1], [-0.2, 0.3], [0.2, 0.3]]) ellipse(ctx, x, y, 0.055, 0.06, C.pinkDeep);
+  legs(ctx, [[-0.2, -0.1], [0.2, -0.1], [-0.2, 0.3], [0.2, 0.3]], 0.055, 0.06, C.pinkDeep, o.step);
   const g = ctx.createRadialGradient(-0.1, -0.02, 0.05, 0, 0.08, 0.4);
   g.addColorStop(0, '#ffc6d0'); g.addColorStop(1, C.pink);
   ellipse(ctx, 0, 0.08, 0.31, 0.34, g);
@@ -191,7 +198,7 @@ function drawPig(ctx, sleeping) {
   ellipse(ctx, 0, -0.37, 0.09, 0.06, C.pinkDeep);
   ellipse(ctx, -0.03, -0.37, 0.018, 0.025, '#9c4058');
   ellipse(ctx, 0.03, -0.37, 0.018, 0.025, '#9c4058');
-  eyes(ctx, -0.24, 0.085, 0.038, sleeping);
+  eyes(ctx, -0.24, 0.085, 0.038, o.closed);
 }
 
 export function drawHay(ctx) {
@@ -213,10 +220,10 @@ export function drawHay(ctx) {
 }
 
 
-function drawDuck(ctx) {
+function drawDuck(ctx, o) {
   shadow(ctx, 0, 0.06, 0.3, 0.34);
   // лапки
-  for (const s of [-1, 1]) ellipse(ctx, s * 0.12, 0.34, 0.07, 0.05, '#f28c28');
+  legs(ctx, [[-0.12, 0.34], [0.12, 0.34]], 0.07, 0.05, '#f28c28', o.step * 1.3);
   // хвостик
   ctx.beginPath(); ctx.moveTo(-0.1, 0.32); ctx.lineTo(0.1, 0.32); ctx.lineTo(0, 0.46); ctx.closePath();
   ctx.fillStyle = '#ffe9a8'; ctx.fill();
@@ -233,14 +240,14 @@ function drawDuck(ctx) {
   ctx.beginPath(); ctx.roundRect(-0.09, -0.43, 0.18, 0.14, 0.06);
   ctx.fillStyle = '#ff9a2e'; ctx.fill();
   ellipse(ctx, 0, -0.33, 0.07, 0.02, '#e07812');
-  eyes(ctx, -0.22, 0.075, 0.038);
+  eyes(ctx, -0.22, 0.075, 0.038, o.closed);
   // хохолок
   ellipse(ctx, 0, -0.08, 0.03, 0.05, '#ffd24a');
 }
 
-function drawWolf(ctx) {
+function drawWolf(ctx, o) {
   shadow(ctx, 0, 0.1, 0.32, 0.44);
-  for (const [x, y] of [[-0.19, -0.08], [0.19, -0.08], [-0.19, 0.32], [0.19, 0.32]]) ellipse(ctx, x, y, 0.06, 0.07, '#4b4f5c');
+  legs(ctx, [[-0.19, -0.08], [0.19, -0.08], [-0.19, 0.32], [0.19, 0.32]], 0.06, 0.07, '#4b4f5c', o.step);
   // пушистый хвост
   ellipse(ctx, 0, 0.5, 0.1, 0.17, '#6e7484');
   ellipse(ctx, 0, 0.6, 0.06, 0.07, '#e9edf2');
@@ -261,7 +268,7 @@ function drawWolf(ctx) {
   ctx.beginPath(); ctx.moveTo(-0.08, -0.3); ctx.quadraticCurveTo(0, -0.56, 0.08, -0.3); ctx.closePath();
   ctx.fillStyle = '#d8dce3'; ctx.fill();
   ellipse(ctx, 0, -0.47, 0.035, 0.028, C.ink);
-  eyes(ctx, -0.26, 0.075, 0.036);
+  eyes(ctx, -0.26, 0.075, 0.036, o.closed);
   // хмурые брови
   for (const s of [-1, 1]) {
     ctx.beginPath(); ctx.moveTo(s * 0.03, -0.31); ctx.lineTo(s * 0.12, -0.33);
@@ -273,6 +280,7 @@ const DRAW = { sheep: drawSheep, cow: drawCow, chicken: drawChicken, goat: drawG
 
 const cache = new Map();
 // Возвращает { canvas, ox, oy } — canvas и смещение точки (0,0) внутри него в пикселях.
+// variant: '' | 'sleep' | 'blink' (глаза закрыты) | 'run1' | 'run2' (шаг ногами).
 export function sprite(type, size, variant = '') {
   const key = `${type}|${variant}|${size}`;
   let s = cache.get(key);
@@ -288,10 +296,88 @@ export function sprite(type, size, variant = '') {
   ctx.translate(ox, oy);
   ctx.scale(size, size);
   if (type === 'hay') drawHay(ctx);
-  else DRAW[type](ctx, variant === 'sleep');
+  else DRAW[type](ctx, {
+    closed: variant === 'sleep' || variant === 'blink',
+    step: variant === 'run1' ? 1 : variant === 'run2' ? -1 : 0,
+  });
   s = { canvas, ox, oy };
   cache.set(key, s);
   return s;
 }
 
 export function clearSpriteCache() { cache.clear(); }
+
+// Сарай сверху: двускатная крыша с коньком вдоль длинной стороны.
+// Двери распахнуты в сторону загона (к −y). Размеры — в клетках.
+export function drawBarn(ctx, L, D, T) {
+  const [roofA, roofB, trim] = T.barn;
+  const x0 = -L / 2, y0 = -D / 2;
+  const dw = Math.min(0.62, L * 0.36);
+  // утоптанная земля перед входом
+  ellipse(ctx, 0, y0 - 0.1, dw * 0.85, 0.2, 'rgba(120,85,50,0.3)');
+  // свес крыши
+  ctx.beginPath(); ctx.roundRect(x0, y0, L, D, 0.08);
+  ctx.fillStyle = roofB; ctx.fill();
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(x0 + 0.04, y0 + 0.04, L - 0.08, D - 0.08, 0.06); ctx.clip();
+  ctx.fillStyle = roofA; ctx.fillRect(x0, y0, L, D / 2);
+  ctx.fillStyle = roofB; ctx.fillRect(x0, 0, L, D / 2);
+  // черепица: ряды и смещённые швы
+  ctx.strokeStyle = 'rgba(0,0,0,0.13)'; ctx.lineWidth = 0.018;
+  let row = 0;
+  for (let y = y0 + 0.12; y < -y0; y += 0.12, row++) {
+    if (Math.abs(y) < 0.05) continue;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(-x0, y); ctx.stroke();
+    for (let x = x0 + (row % 2 ? 0.08 : 0.16); x < -x0; x += 0.16) {
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 0.12); ctx.stroke();
+    }
+  }
+  // мягкий блик на светлом скате
+  const hl = ctx.createLinearGradient(0, y0, 0, 0);
+  hl.addColorStop(0, 'rgba(255,255,255,0.18)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hl; ctx.fillRect(x0, y0, L, D / 2);
+  ctx.restore();
+  if (T.snowRoof) {
+    ctx.fillStyle = '#ffffff';
+    for (let x = x0 + 0.1; x < -x0 - 0.05; x += 0.17) {
+      ellipse(ctx, x, 0, 0.11, 0.08, '#ffffff');
+      ellipse(ctx, x + 0.08, y0 + 0.06, 0.09, 0.05, '#ffffff');
+    }
+  }
+  // отделка и конёк
+  ctx.strokeStyle = trim; ctx.lineWidth = 0.045;
+  ctx.beginPath(); ctx.roundRect(x0 + 0.03, y0 + 0.03, L - 0.06, D - 0.06, 0.06); ctx.stroke();
+  ctx.lineWidth = 0.06; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x0 + 0.08, 0); ctx.lineTo(-x0 - 0.08, 0); ctx.stroke();
+  // башенка на коньке
+  const c = Math.min(0.32, D * 0.3);
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.beginPath(); ctx.roundRect(-c / 2 + 0.03, -c / 2 + 0.05, c, c, 0.04); ctx.fill();
+  for (const [ax, ay, bx2, by2, col] of [[-1, -1, 1, -1, roofA], [1, -1, 1, 1, roofB], [1, 1, -1, 1, roofB], [-1, 1, -1, -1, roofA]]) {
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(ax * c / 2, ay * c / 2); ctx.lineTo(bx2 * c / 2, by2 * c / 2); ctx.closePath();
+    ctx.fillStyle = col; ctx.fill();
+  }
+  ctx.strokeStyle = trim; ctx.lineWidth = 0.03;
+  ctx.beginPath(); ctx.roundRect(-c / 2, -c / 2, c, c, 0.03); ctx.stroke();
+  // проём и распахнутые створки
+  ctx.fillStyle = '#3a2418';
+  ctx.beginPath(); ctx.roundRect(-dw / 2, y0 - 0.08, dw, 0.2, 0.03); ctx.fill();
+  ellipse(ctx, 0, y0 + 0.02, dw * 0.3, 0.05, 'rgba(240,199,94,0.55)'); // сено на пороге
+  // створки распахнуты и видны целиком: красные доски с белым крестом
+  const lw = dw * 0.5, lh = Math.min(0.42, dw * 0.7);
+  for (const s of [-1, 1]) {
+    const lx = s > 0 ? dw / 2 : -dw / 2 - lw, ly = y0 - lh - 0.02;
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.beginPath(); ctx.roundRect(lx + 0.02, ly + 0.03, lw, lh, 0.03); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(lx, ly, lw, lh, 0.03);
+    ctx.fillStyle = roofA; ctx.fill();
+    ctx.save(); ctx.clip();
+    ctx.strokeStyle = 'rgba(0,0,0,0.15)'; ctx.lineWidth = 0.012;
+    for (let x = lx + 0.06; x < lx + lw; x += 0.06) { ctx.beginPath(); ctx.moveTo(x, ly); ctx.lineTo(x, ly + lh); ctx.stroke(); }
+    ctx.restore();
+    ctx.strokeStyle = trim; ctx.lineWidth = 0.028; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.roundRect(lx + 0.015, ly + 0.015, lw - 0.03, lh - 0.03, 0.02); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(lx + 0.03, ly + 0.03); ctx.lineTo(lx + lw - 0.03, ly + lh - 0.03);
+    ctx.moveTo(lx + lw - 0.03, ly + 0.03); ctx.lineTo(lx + 0.03, ly + lh - 0.03); ctx.stroke();
+  }
+}
