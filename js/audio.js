@@ -80,6 +80,19 @@ export const sfx = {
   },
   lose() { [392, 330, 262].forEach((f, i) => voice({ freq: f, type: 'triangle', dur: 0.35, vol: 0.12, delay: i * 0.18 })); },
   click() { voice({ freq: 660, type: 'triangle', dur: 0.05, vol: 0.06 }); },
+  duck() {
+    voice({ freq: jitter(520), to: 380, type: 'square', dur: 0.09, vol: 0.07, lp: 1400 });
+    voice({ freq: jitter(500), to: 360, type: 'square', dur: 0.11, vol: 0.07, lp: 1400, delay: 0.11 });
+  },
+  wolf() {
+    voice({ freq: 110, to: 80, type: 'sawtooth', dur: 0.5, vol: 0.16, vib: 25, vibRate: 30, lp: 600 });
+    voice({ freq: 420, to: 700, type: 'triangle', dur: 0.18, vol: 0.08, delay: 0.05 });
+  },
+  splash() {
+    voice({ freq: 300, to: 90, type: 'sine', dur: 0.25, vol: 0.14 });
+    voice({ freq: 900, to: 400, type: 'triangle', dur: 0.12, vol: 0.04, delay: 0.04 });
+  },
+  undo() { voice({ freq: 700, to: 420, type: 'triangle', dur: 0.16, vol: 0.08 }); },
   harvest() { [660, 880, 1100].forEach((f, i) => voice({ freq: f, type: 'triangle', dur: 0.12, vol: 0.07, delay: i * 0.06 })); },
 };
 

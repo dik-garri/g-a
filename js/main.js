@@ -1,8 +1,8 @@
 import { Game } from './game.js';
-import { INTRO, TYPES } from './levels.js';
+import { INTRO, TYPES, generateDaily } from './levels.js';
 import { sprite, clearSpriteCache } from './sprites.js';
 import { sfx, unlockAudio, setSoundEnabled } from './audio.js';
-import { state, save, resetProgress, totalStars, has, BOOSTERS } from './store.js';
+import { state, save, resetProgress, totalStars, BOOSTERS, heartsCount, coinMultiplier, barnEvery } from './store.js';
 import { VERSION } from './version.js';
 import { initFarm, openFarm, closeFarm, farmHasNews, refreshFarmAffordability } from './farm.js';
 
@@ -24,8 +24,12 @@ const screens = { home: $('#home'), play: $('#play'), farm: $('#farm') };
 let game = null;
 let waitingWorker = null; // новая версия, ожидающая включения
 let currentLevel = 1;
+let mode = 'level'; // 'level' | 'daily'
+const DAILY_WASTE_LIMIT = 3;
 
 setSoundEnabled(state.settings.sound);
+if (!state.daily) state.daily = { lastDone: '', streak: 0 };
+if (state.boosters.undo === undefined) state.boosters.undo = 3;
 
 // ---------- общий UI ----------
 function bind() {
@@ -33,7 +37,8 @@ function bind() {
     coins: state.coins,
     stars: totalStars(),
     levelLabel: `Уровень ${state.level}`,
-    hudLevel: `Уровень ${currentLevel}`,
+    hudLevel: mode === 'daily' ? 'Испытание дня' : `Уровень ${currentLevel}`,
+    dailyLabel: dailyDone() ? '✓ Пройдено · завтра новое' : `Награда ${dailyReward()} 🪙 · серия ${state.daily.streak}`,
   };
   document.querySelectorAll('[data-bind]').forEach(el => {
     const v = vals[el.dataset.bind];
@@ -112,6 +117,11 @@ function drawHomeArt() {
 
 $('#btn-play').addEventListener('click', () => { sfx.click(); startLevel(state.level); });
 $('#btn-farm').addEventListener('click', () => { sfx.click(); show('farm'); });
+$('#btn-daily').addEventListener('click', () => {
+  sfx.click();
+  if (dailyDone()) { toast('Сегодняшнее испытание пройдено. Новое — завтра!'); return; }
+  startLevel(dailyLevelNum(), true);
+});
 $('#btn-farm-back').addEventListener('click', () => { sfx.click(); show('home'); });
 $('#btn-settings').addEventListener('click', () => { sfx.click(); openSettings(); });
 
@@ -163,65 +173,177 @@ function renderHearts(h, max) {
   shownHearts = h;
 }
 
-function startLevel(n) {
+function startLevel(n, daily = false) {
   if (game) { game.destroy(); game = null; }
+  mode = daily ? 'daily' : 'level';
   currentLevel = n;
   show('play');
   const canvas = $('#board');
   clearSpriteCache();
   shownHearts = -1;
-  game = new Game(canvas, n, {
-    hearts: has('hive') ? 4 : 3,
+  failShown = false;
+  game = new Game(canvas, daily ? 'daily' : n, {
+    level: daily ? generateDaily(todayKey(), dailyLevelNum()) : null,
+    hearts: heartsCount(),
     vibro: state.settings.vibro,
     hooks: {
-      onState({ hearts, maxHearts, left, total }) {
-        renderHearts(hearts, maxHearts);
-        const done = total - left;
-        $('#progress-fill').style.width = `${(done / total) * 100}%`;
-        $('#progress-text').textContent = `Вышли ${done} из ${total}`;
+      onState(st) {
+        renderHearts(st.hearts, st.maxHearts);
+        const done = st.total - st.left;
+        $('#progress-fill').style.width = `${(done / st.total) * 100}%`;
+        const leftW = DAILY_WASTE_LIMIT - st.wasted;
+        $('#progress-text').textContent = `Вышли ${done} из ${st.total}` + (mode === 'daily' ? ` · ошибок в запасе: ${Math.max(0, leftW)}` : '');
+        $('#hud-stars').innerHTML = [0, 1, 2].map(i => `<span class="${i < st.stars ? '' : 'off'}">★</span>`).join('');
+        if (mode === 'daily' && leftW < 0) dailyFail();
+        updateBoosterBadges();
       },
       onMistake() {},
       onRemoveRequest() { const ok = !!spend('remove'); setRemoveUi(false); return ok; },
       onWin: onWin,
       onLose: onLose,
+      onStuck: onStuck,
     },
   });
   game.start();
+  if (VERSION === '__BUILD__') window.__game = game; // для отладки без сборки
   setRemoveUi(false);
   bind();
-  const intro = INTRO[n];
-  if (intro && !state.seenIntro[n]) showIntro(n, intro);
+  showIntros(game.level);
 }
 
-function showIntro(n, intro) {
-  const type = { 1: 'sheep', 4: 'cow', 6: 'chicken', 8: 'hay', 12: 'goat', 16: 'pig' }[n];
+// ---------- подсказки о новых механиках ----------
+const OLD_INTRO = { 1: 'sheep', 4: 'cow', 6: 'chicken', 8: 'hay', 12: 'goat', 16: 'pig' };
+for (const [n, k] of Object.entries(OLD_INTRO)) if (state.seenIntro[n]) state.seenIntro[k] = true;
+
+function showIntros(level) {
+  const seen = state.seenIntro;
+  const list = [];
+  if (!seen.sheep) { list.push('sheep'); seen.slide = true; }
+  else if (!seen.slide) list.push('slide');
+  if (mode === 'daily') list.push('daily');
+  const types = new Set(level.animals.map(a => a.type));
+  for (const k of ['cow', 'chicken', 'duck', 'goat', 'pig']) if (types.has(k)) list.push(k);
+  if (level.hay.some(Boolean)) list.push('hay');
+  if (level.mud.some(Boolean)) list.push('mud');
+  if (level.wolves.length) list.push('wolf');
+  const queue = list.filter(k => !seen[k] || k === 'sheep');
+  const next = () => {
+    const k = queue.shift();
+    if (!k) return;
+    showIntro(k, INTRO[k], next);
+  };
+  next();
+}
+
+function showIntro(key, intro, then) {
   openModal(`<canvas class="intro-art" id="intro-art"></canvas><h2>${intro.title}</h2><p>${intro.text}</p>
     <div class="stack"><button class="plank plank-green" data-act="ok">Понятно</button></div>`, () => {
-    state.seenIntro[n] = true; save(); closeModal();
+    state.seenIntro[key] = true; save(); closeModal(); then();
   });
   const c = $('#intro-art');
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
   c.width = 120 * dpr; c.height = 120 * dpr;
   const g = c.getContext('2d');
-  const len = type === 'hay' ? 1 : TYPES[type].len;
-  const s = len > 1 ? 56 : 84;
-  const sp = sprite(type, Math.round(s * dpr), type === 'pig' ? 'sleep' : '');
   g.scale(dpr, dpr);
   g.translate(60, 60);
+  const type = intro.art;
+  if (type === 'mud') {
+    g.fillStyle = '#7a5435'; g.beginPath(); g.ellipse(0, 0, 44, 36, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#94683f'; g.beginPath(); g.ellipse(-6, -4, 28, 18, -0.3, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(255,255,255,.35)'; g.beginPath(); g.ellipse(-14, -14, 9, 4, -0.4, 0, Math.PI * 2); g.fill();
+    return;
+  }
+  const len = TYPES[type] ? TYPES[type].len : 1;
+  const s = len > 1 ? 56 : 84;
+  const sp = sprite(type, Math.round(s * dpr), type === 'pig' ? 'sleep' : '');
   g.drawImage(sp.canvas, -sp.ox / dpr, -sp.oy / dpr - (len - 1) / 2 * s, sp.canvas.width / dpr, sp.canvas.height / dpr);
 }
 
-function onWin({ mistakes, comboCoins }) {
+// ---------- испытание дня ----------
+function dateKey(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function todayKey() { return dateKey(new Date()); }
+function yesterdayKey() { const d = new Date(); d.setDate(d.getDate() - 1); return dateKey(d); }
+function dailyDone() { return state.daily.lastDone === todayKey(); }
+function dailyLevelNum() { return Math.max(22, Math.min(state.level + 4, 70)); }
+function nextStreak() { return state.daily.lastDone === yesterdayKey() ? state.daily.streak + 1 : 1; }
+function dailyReward() { return 60 + 15 * Math.min(nextStreak() - 1, 6); }
+
+let failShown = false;
+function dailyFail() {
+  if (failShown || !game || game.finished) return;
+  failShown = true;
+  game.locked = true;
+  sfx.lose();
+  openModal(`<h2>Испытание не пройдено</h2>
+    <p>Лишних ходов больше ${DAILY_WASTE_LIMIT}. Попробуй ещё раз — поле то же самое, попыток сколько угодно.</p>
+    <div class="stack">
+      <button class="plank plank-green" data-act="retry">Ещё раз</button>
+      <button class="link-btn" data-act="home">В меню</button>
+    </div>`, act => {
+    closeModal();
+    if (act === 'retry') startLevel(currentLevel, true); else show('home');
+  });
+}
+
+function onDailyWin({ comboCoins }) {
+  const streak = nextStreak();
+  const coins = dailyReward() + comboCoins;
+  state.daily = { lastDone: todayKey(), streak };
+  state.coins += coins;
+  const keys = Object.keys(BOOSTERS);
+  const k = keys[Math.floor(Math.random() * keys.length)];
+  state.boosters[k]++;
+  save();
+  sfx.win();
+  setTimeout(() => sfx.coin(), 700);
+  openModal(`<h2>Испытание дня пройдено!</h2>
+    <div class="reward">🪙 +${coins}</div>
+    <div class="reward-extra">Подарок: ${BOOSTERS[k].icon} ${BOOSTERS[k].name}<br>Серия: ${streak} ${plural(streak, 'день', 'дня', 'дней')} подряд${streak < 7 ? ' — завтра награда больше' : ''}</div>
+    <div class="stack">
+      <button class="plank plank-big" data-act="next">Играть дальше <span class="sub">Уровень ${state.level}</span></button>
+      <button class="plank plank-green" data-act="farm">🌾 На ферму</button>
+    </div>`, act => {
+    closeModal();
+    if (act === 'next') startLevel(state.level); else show('farm');
+  });
+  bind();
+}
+
+function plural(n, one, few, many) {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+function onStuck() {
+  const undoLabel = state.boosters.undo > 0 ? `осталось ${state.boosters.undo}` : `${BOOSTERS.undo.price} 🪙`;
+  openModal(`<h2>Тупик!</h2>
+    <p>Больше никто не может сдвинуться. Отмени последний ход, перемешай направления или начни заново.</p>
+    <div class="stack">
+      <button class="plank plank-sun" data-act="undo">↩️ Отменить ход <span class="sub">${undoLabel}</span></button>
+      <button class="plank plank-green" data-act="shuffle">🔀 Перемешать <span class="sub">${state.boosters.shuffle > 0 ? `осталось ${state.boosters.shuffle}` : `${BOOSTERS.shuffle.price} 🪙`}</span></button>
+      <button class="plank" data-act="retry">Начать заново</button>
+    </div>`, act => {
+    closeModal();
+    if (!game) return;
+    if (act === 'retry') { startLevel(currentLevel, mode === 'daily'); return; }
+    useBooster(act);
+    if (game) setTimeout(() => { if (game) game.stuckShown = false; }, 600);
+  });
+}
+
+function onWin({ stars, comboCoins }) {
+  if (mode === 'daily') { onDailyWin({ comboCoins }); return; }
   const n = currentLevel;
-  const stars = mistakes === 0 ? 3 : mistakes === 1 ? 2 : 1;
-  let coins = 10 + Math.floor(n / 2) + stars * 4;
-  if (has('mill')) coins = Math.round(coins * 1.25);
-  const total = coins + comboCoins;
+  const base = Math.round((7 + n * 0.4 + stars * 3) * coinMultiplier());
+  const total = base + comboCoins;
   state.coins += total;
   state.stars[n] = Math.max(state.stars[n] || 0, stars);
   if (n >= state.level) state.level = n + 1;
   let bonus = '';
-  if (has('barn') && n % 3 === 0) {
+  const every = barnEvery();
+  if (every && n % every === 0) {
     const keys = Object.keys(BOOSTERS);
     const k = keys[Math.floor(Math.random() * keys.length)];
     state.boosters[k]++;
@@ -231,7 +353,8 @@ function onWin({ mistakes, comboCoins }) {
   sfx.win();
   setTimeout(() => sfx.coin(), 700);
   const starHtml = [0, 1, 2].map(i => `<span class="${i < stars ? '' : 'off'}">⭐</span>`).join('');
-  const extra = [comboCoins ? `в том числе за комбо: +${comboCoins}` : '', bonus].filter(Boolean).join('<br>');
+  const hintStars = stars < 3 ? 'Пройди без лишних ходов — и получишь три звезды.' : '';
+  const extra = [comboCoins ? `в том числе за комбо: +${comboCoins}` : '', bonus, hintStars].filter(Boolean).join('<br>');
   openModal(`<h2>Все на свободе!</h2>
     <div class="modal-stars">${starHtml}</div>
     <div class="reward">🪙 +${total}</div>
@@ -247,12 +370,12 @@ function onWin({ mistakes, comboCoins }) {
   bind();
 }
 
-const CONTINUE_PRICE = 30;
+const CONTINUE_PRICE = 40;
 function onLose() {
   sfx.lose();
   const can = state.coins >= CONTINUE_PRICE;
   openModal(`<h2>Сердечки кончились</h2>
-    <p>Животное, которое упирается в соседа, отнимает сердце. Попробуй начать с тех, у кого дорожка свободна.</p>
+    <p>Волк напугал слишком многих. Дождись, пока он уйдёт с дороги, и только тогда выпускай животное.</p>
     <div class="stack">
       <button class="plank plank-sun" data-act="continue" ${can ? '' : 'disabled'}>❤️ +1 сердце за ${CONTINUE_PRICE} 🪙</button>
       <button class="plank" data-act="retry">Начать уровень заново</button>
@@ -262,7 +385,7 @@ function onLose() {
     if (act === 'continue' && state.coins >= CONTINUE_PRICE) {
       state.coins -= CONTINUE_PRICE; save(); bind();
       game.continueWithHeart();
-    } else if (act === 'retry') startLevel(currentLevel);
+    } else if (act === 'retry') startLevel(currentLevel, mode === 'daily');
     else show('home');
   });
 }
@@ -271,7 +394,7 @@ $('#btn-back').addEventListener('click', () => { sfx.click(); show('home'); });
 $('#btn-restart').addEventListener('click', () => {
   sfx.click();
   if (!game || game.finished) return;
-  startLevel(currentLevel);
+  startLevel(currentLevel, mode === 'daily');
 });
 
 // ---------- бустеры ----------
@@ -291,12 +414,19 @@ function refund(k, src) {
   save(); bind();
 }
 
+let bannerOwner = '';
+function setBanner(text, owner) {
+  const banner = $('#banner');
+  if (!text) { if (bannerOwner === owner) { banner.hidden = true; bannerOwner = ''; } return; }
+  if (bannerOwner === 'remove' && owner !== 'remove') return;
+  banner.hidden = false; banner.textContent = text; bannerOwner = owner;
+}
+
 function setRemoveUi(on) {
   if (game) game.setRemoveMode(on);
   document.querySelector('[data-booster="remove"]').classList.toggle('active', on);
-  const banner = $('#banner');
-  banner.hidden = !on;
-  banner.textContent = 'Нажми на животное, которое нужно убрать из загона';
+  setBanner(on ? 'Нажми на животное, которое нужно убрать из загона' : '', 'remove');
+  if (!on && game) game.emitState();
 }
 
 // Списывает бустер (или монеты за него). Возвращает false, если не хватает.
@@ -308,28 +438,33 @@ function spend(k) {
   return false;
 }
 
+function useBooster(k) {
+  if (!game) return;
+  if (game.removeMode) { setRemoveUi(false); if (k === 'remove') return; }
+  if (!game.canUseBooster()) return;
+  if (k === 'hint') {
+    if (game.hint) return;
+    const src = spend(k);
+    if (!src) return;
+    if (!game.showHint()) { refund(k, src); toast('Сейчас никого не вывести — отмени ход или перемешай'); }
+  } else if (k === 'undo') {
+    if (!game.canUndo()) { toast('Отменять пока нечего'); return; }
+    const src = spend(k);
+    if (!src) return;
+    if (!game.undo()) refund(k, src);
+  } else if (k === 'shuffle') {
+    const src = spend(k);
+    if (!src) return;
+    if (!game.shuffle()) { refund(k, src); toast('Здесь нечего перемешивать'); }
+  } else if (k === 'remove') {
+    if (state.boosters.remove <= 0 && state.coins < BOOSTERS.remove.price) { toast(`Нужно ${BOOSTERS.remove.price} 🪙 — собери урожай на ферме`); return; }
+    // списываем только когда игрок действительно кого-то уберёт
+    setRemoveUi(true);
+  }
+}
+
 document.querySelectorAll('[data-booster]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    if (!game) return;
-    const k = btn.dataset.booster;
-    sfx.click();
-    if (game.removeMode) { setRemoveUi(false); if (k === 'remove') return; }
-    if (!game.canUseBooster()) return;
-    if (k === 'hint') {
-      if (game.hint) return;
-      const src = spend(k);
-      if (!src) return;
-      if (!game.showHint()) refund(k, src);
-    } else if (k === 'shuffle') {
-      const src = spend(k);
-      if (!src) return;
-      if (!game.shuffle()) { refund(k, src); toast('Здесь нечего перемешивать'); }
-    } else if (k === 'remove') {
-      if (state.boosters.remove <= 0 && state.coins < BOOSTERS.remove.price) { toast(`Нужно ${BOOSTERS.remove.price} 🪙 — собери урожай на ферме`); return; }
-      // списываем только когда игрок действительно кого-то уберёт
-      setRemoveUi(true);
-    }
-  });
+  btn.addEventListener('click', () => { sfx.click(); useBooster(btn.dataset.booster); });
 });
 
 // ---------- размеры ----------

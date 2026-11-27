@@ -8,17 +8,23 @@ export const TYPES = {
   cow:     { len: 2, speed: 8,  taps: 1, name: 'Корова' },
   chicken: { len: 1, speed: 19, taps: 1, name: 'Курочка' },
   goat:    { len: 1, speed: 12, taps: 1, name: 'Козочка', jumpsHay: true },
-  pig:     { len: 1, speed: 9,  taps: 2, name: 'Хрюша' },
+  pig:     { len: 1, speed: 9,  taps: 2, name: 'Хрюша', mudProof: true },
+  duck:    { len: 1, speed: 10, taps: 1, name: 'Уточка', turns: true },
 };
 
-// Подсказки при первом появлении новой механики.
+// Подсказки при первом появлении новой механики (ключ — механика).
 export const INTRO = {
-  1: { title: 'Выведи всех из загона', text: 'Нажми на животное — оно пойдёт туда, куда смотрит. Сначала выпускай тех, у кого путь свободен.' },
-  4: { title: 'Корова', text: 'Корова длинная и занимает две клетки. Она перекрывает сразу несколько дорожек.' },
-  6: { title: 'Курочка', text: 'Курочка бегает очень быстро. Правила те же: путь должен быть свободен.' },
-  8: { title: 'Стог сена', text: 'Стог никуда не уходит. Через него не пройти — ищи другой порядок.' },
-  12: { title: 'Козочка', text: 'Козочка перепрыгивает стога сена. Животных перепрыгнуть она не может.' },
-  16: { title: 'Хрюша', text: 'Хрюша спит. Первое нажатие её будит, второе — отправляет в путь.' },
+  sheep: { art: 'sheep', title: 'Выведи всех из загона', text: 'Нажми на животное — оно пойдёт туда, куда смотрит. Если впереди кто-то стоит, оно дойдёт до него и остановится. Лишние ходы отнимают звёзды.' },
+  slide: { art: 'sheep', title: 'Новое правило', text: 'Теперь животное, которому кто-то мешает, не теряет сердечко, а проходит вперёд до соседа и останавливается там. Каждый такой лишний ход отнимает звезду. Застрял — жми «Отменить».' },
+  cow: { art: 'cow', title: 'Корова', text: 'Корова длинная и занимает две клетки. Она перекрывает сразу несколько дорожек.' },
+  chicken: { art: 'chicken', title: 'Курочка', text: 'Курочка бегает очень быстро. Правила те же: путь должен быть свободен.' },
+  hay: { art: 'hay', title: 'Стог сена', text: 'Стог никуда не уходит. Через него не пройти — ищи другой порядок.' },
+  duck: { art: 'duck', title: 'Уточка', text: 'Если дорожка закрыта, уточка никуда не идёт, а поворачивается направо. Так её можно развернуть туда, где свободно, но каждый поворот — лишний ход.' },
+  goat: { art: 'goat', title: 'Козочка', text: 'Козочка перепрыгивает стога сена. Животных перепрыгнуть она не может.' },
+  pig: { art: 'pig', title: 'Хрюша', text: 'Хрюша спит. Первое нажатие её будит, второе — отправляет в путь.' },
+  wolf: { art: 'wolf', title: 'Волк!', text: 'Волк бегает по тропинке туда-сюда. Выпускай животных, когда его нет на пути: если врезаться в волка, животное испугается, убежит назад, а ты потеряешь сердечко.' },
+  daily: { art: 'duck', title: 'Испытание дня', text: 'Одно поле на весь день, сложнее обычного. Пройди его, сделав не больше трёх лишних ходов. Попыток сколько угодно, а за каждый день подряд награда растёт.' },
+  mud: { art: 'mud', title: 'Лужа', text: 'Кто наступит в лужу, тот застрянет — нажми на него ещё раз, чтобы шёл дальше. Это не ошибка. А хрюше грязь нипочём!' },
 };
 
 export function mulberry32(seed) {
@@ -44,14 +50,20 @@ export function difficulty(n) {
   const h = Math.min(w + 1 + Math.floor(n / 12), 12);
   let fill = Math.min(0.52 + n * 0.012, 0.86);
   if (n % 10 === 0) fill = Math.min(fill + 0.06, 0.9);
+  let wolves = 0;
+  if (n >= 18) wolves = n >= 34 && n % 3 === 0 ? 2 : (n < 30 && n % 4 === 1 ? 0 : 1);
   return {
     w, h, fill,
     cow: n >= 4 ? Math.min(0.12 + (n - 4) * 0.01, 0.3) : 0,
     chicken: n >= 6 ? 0.12 : 0,
+    duck: n >= 10 ? 0.07 : 0,
     goat: n >= 12 ? 0.1 : 0,
     pig: n >= 16 ? 0.08 : 0,
     hay: n >= 8 ? Math.min(1 + Math.floor((n - 8) / 4), 7) : 0,
-    greed: n <= 3 ? 1 : Math.min(2 + Math.floor(n / 6), 8),
+    mud: n >= 24 ? Math.min(1 + Math.floor((n - 24) / 5), 5) : 0,
+    wolves,
+    wolfSpeed: Math.min(1.5 + Math.max(0, n - 18) * 0.03, 2.8),
+    greed: n <= 3 ? 1 : Math.min(2 + Math.floor(n / 6), 10),
   };
 }
 
@@ -66,23 +78,39 @@ export function buildOcc(w, h, animals) {
 }
 
 // Проверка пути: { free, steps, blocker } — steps = сколько клеток можно пройти до препятствия.
-export function probePath(level, occ, i) {
+// Лужа останавливает животное в себе (blocker.kind === 'mud', steps включает клетку лужи),
+// если не передан passMud. dir можно подменить (для уточки).
+export function probePath(level, occ, i, passMud = false, dir = null) {
   const a = level.animals[i];
-  const { w, h, hay } = level;
-  const jumps = !!TYPES[a.type].jumpsHay;
+  const { w, h, hay, mud } = level;
+  const t = TYPES[a.type];
+  const jumps = !!t.jumpsHay;
+  const stopsInMud = !passMud && !t.mudProof && mud;
+  const d = dir === null ? a.dir : dir;
   let x = a.x, y = a.y, steps = 0;
+  if (dir !== null && dir !== a.dir && t.len > 1) return { free: false, steps: 0, blocker: null };
   for (;;) {
-    x += DX[a.dir]; y += DY[a.dir];
+    x += DX[d]; y += DY[d];
     if (x < 0 || y < 0 || x >= w || y >= h) return { free: true, steps, blocker: null };
     const k = y * w + x;
     if (occ[k] >= 0 && occ[k] !== i) return { free: false, steps, blocker: { kind: 'animal', id: occ[k], x, y } };
     if (hay[k] && !jumps) return { free: false, steps, blocker: { kind: 'hay', x, y } };
     steps++;
+    if (stopsInMud && mud[k]) return { free: false, steps, blocker: { kind: 'mud', x, y } };
   }
 }
 
 // Жадная проверка решаемости (удаление животного никогда не мешает другим,
 // поэтому жадный алгоритм полный). Возвращает число "волн" или -1.
+// Может ли животное уйти прямо сейчас (лужи не мешают — это лишь лишний тап;
+// уточку можно развернуть в любую свободную сторону).
+export function canLeave(level, occ, i) {
+  const a = level.animals[i];
+  if (probePath(level, occ, i, true).free) return true;
+  if (TYPES[a.type].turns) return [0, 1, 2, 3].some(d => probePath(level, occ, i, true, d).free);
+  return false;
+}
+
 export function solveWaves(level, removedMask) {
   const animals = level.animals.map((a, i) => ({ ...a, gone: a.gone || (removedMask && removedMask[i]) }));
   const lv = { ...level, animals };
@@ -91,7 +119,7 @@ export function solveWaves(level, removedMask) {
   while (left > 0) {
     const occ = buildOcc(lv.w, lv.h, animals);
     const free = [];
-    animals.forEach((a, i) => { if (!a.gone && probePath(lv, occ, i).free) free.push(i); });
+    animals.forEach((a, i) => { if (!a.gone && canLeave(lv, occ, i)) free.push(i); });
     if (!free.length) return -1;
     free.forEach(i => { animals[i].gone = true; });
     left -= free.length;
@@ -103,7 +131,7 @@ export function solveWaves(level, removedMask) {
 function pickType(p, rng) {
   const r = rng();
   let acc = 0;
-  for (const t of ['cow', 'chicken', 'goat', 'pig']) {
+  for (const t of ['cow', 'chicken', 'duck', 'goat', 'pig']) {
     acc += p[t];
     if (r < acc) return t;
   }
@@ -125,20 +153,37 @@ function tryGenerate(p, rng) {
   const { w, h } = p;
   const occ = new Int32Array(w * h).fill(-1);
   const hay = new Uint8Array(w * h);
-  let hayLeft = p.hay, guard = 0;
-  while (hayLeft > 0 && guard++ < 200) {
-    const x = 1 + Math.floor(rng() * (w - 2));
-    const y = 1 + Math.floor(rng() * (h - 2));
-    if (hay[y * w + x]) continue;
-    hay[y * w + x] = 1; hayLeft--;
+  const mud = new Uint8Array(w * h);
+  const lane = new Uint8Array(w * h);
+  // тропинки волков: первая — строка, вторая — столбец
+  const wolves = [];
+  for (let i = 0; i < p.wolves; i++) {
+    const axis = i === 0 ? 'row' : 'col';
+    const len = axis === 'row' ? w : h;
+    const idx = 1 + Math.floor(rng() * ((axis === 'row' ? h : w) - 2));
+    for (let c = 0; c < len; c++) lane[axis === 'row' ? idx * w + c : c * w + idx] = 1;
+    wolves.push({ axis, idx, start: Math.floor(rng() * len), dir: rng() < 0.5 ? 1 : -1, speed: p.wolfSpeed * (0.9 + rng() * 0.2) });
   }
-  const hayCount = hay.reduce((s, v) => s + v, 0);
-  const target = Math.round((w * h - hayCount) * p.fill);
+  const interior = () => [1 + Math.floor(rng() * (w - 2)), 1 + Math.floor(rng() * (h - 2))];
+  let left = p.hay, guard = 0;
+  while (left > 0 && guard++ < 200) {
+    const [x, y] = interior(), k = y * w + x;
+    if (hay[k] || lane[k]) continue;
+    hay[k] = 1; left--;
+  }
+  left = p.mud || 0; guard = 0;
+  while (left > 0 && guard++ < 200) {
+    const [x, y] = interior(), k = y * w + x;
+    if (hay[k] || lane[k] || mud[k]) continue;
+    mud[k] = 1; left--;
+  }
+  const freeCells = w * h - hay.reduce((s, v) => s + v, 0) - lane.reduce((s, v) => s + v, 0) - mud.reduce((s, v) => s + v, 0);
+  const target = Math.round(freeCells * p.fill);
   const animals = [];
   const paths = []; // клетки пути каждого поставленного животного
   const blocked = []; // перекрыт ли путь кем-то из поставленных позже
   let used = 0, fails = 0;
-  const empty = (x, y) => x >= 0 && y >= 0 && x < w && y < h && occ[y * w + x] < 0 && !hay[y * w + x];
+  const empty = (x, y) => x >= 0 && y >= 0 && x < w && y < h && occ[y * w + x] < 0 && !hay[y * w + x] && !lane[y * w + x] && !mud[y * w + x];
   // насколько клетка перекрывает пути ещё свободных животных
   const coverScore = (x, y) => {
     let s = 0;
@@ -165,22 +210,24 @@ function tryGenerate(p, rng) {
         if (!empty(x - DX[d] * i, y - DY[d] * i)) { ok = false; break; }
       }
       if (!ok) continue;
-      let px = x + DX[d], py = y + DY[d], crossesHay = false;
+      let px = x + DX[d], py = y + DY[d], crossesHay = false, muds = 0, crossesLane = false;
       const path = new Set();
       while (px >= 0 && py >= 0 && px < w && py < h) {
         const k = py * w + px;
         if (occ[k] >= 0) { ok = false; break; }
         if (hay[k]) { if (t.jumpsHay) crossesHay = true; else { ok = false; break; } }
+        if (mud[k] && !t.mudProof) muds++;
+        if (lane[k]) crossesLane = true;
         path.add(k);
         px += DX[d]; py += DY[d];
       }
       if (!ok) continue;
-      // Козочка интереснее, когда ей действительно есть что перепрыгнуть.
-      const val = path.size + (crossesHay ? 3 : 0) + rng() * 2.5;
-      if (!best || val > best.val) best = { d, path, val };
+      // Козочка интереснее, когда ей действительно есть что перепрыгнуть; лужи и волки — тоже.
+      const val = path.size + (crossesHay ? 3 : 0) + Math.min(muds, 1) * 2 + (crossesLane ? 1 : 0) + rng() * 2.5;
+      if (!best || val > best.val) best = { d, path, val, muds };
     }
     if (!best) { fails++; continue; }
-    const a = { type, x, y, dir: best.d };
+    const a = { type, x, y, dir: best.d, muds: best.muds };
     const id = animals.length;
     animals.push(a);
     for (const [cx, cy] of cellsOf(a)) {
@@ -191,7 +238,7 @@ function tryGenerate(p, rng) {
     blocked.push(false);
     used += t.len;
   }
-  return { w, h, hay, animals };
+  return { w, h, hay, mud, wolves, animals };
 }
 
 function scoreLevel(lv) {
@@ -213,31 +260,59 @@ function firstLevel() {
     { type: 'sheep', x: 0, y: 2, dir: 1 },
     { type: 'sheep', x: 2, y: 3, dir: 3 },
   ];
-  return { w, h, hay: new Uint8Array(w * h), animals };
+  return { w, h, hay: new Uint8Array(w * h), mud: new Uint8Array(w * h), wolves: [], animals };
+}
+
+function bestOf(p, rng, tries = 10) {
+  let best, bestScore = -Infinity;
+  for (let i = 0; i < tries; i++) {
+    const lv = tryGenerate(p, rng);
+    const s = scoreLevel(lv);
+    if (s > bestScore) { bestScore = s; best = lv; }
+  }
+  return best;
+}
+
+// Минимум ходов: по тапу на каждого (хрюше — два) плюс по тапу на каждую лужу на пути.
+function finish(lv, number) {
+  lv.number = number;
+  lv.par = lv.animals.reduce((s, a) => s + TYPES[a.type].taps + (a.muds || 0), 0);
+  return lv;
 }
 
 const cache = new Map();
 export function generateLevel(n) {
   if (cache.has(n)) return clone(cache.get(n));
-  let best;
-  if (n === 1) best = firstLevel();
-  else {
-    const p = difficulty(n);
-    const rng = mulberry32(n * 7919 + 1337);
-    let bestScore = -Infinity;
-    for (let i = 0; i < 10; i++) {
-      const lv = tryGenerate(p, rng);
-      const s = scoreLevel(lv);
-      if (s > bestScore) { bestScore = s; best = lv; }
-    }
-  }
-  best.number = n;
+  const best = n === 1 ? firstLevel() : bestOf(difficulty(n), mulberry32(n * 7919 + 1337));
+  finish(best, n);
   cache.set(n, best);
   return clone(best);
 }
 
+// Испытание дня: одно поле на всех в этот день, сложнее обычного и обязательно с волком и лужами.
+export function generateDaily(dateKey, n) {
+  const key = `daily-${dateKey}`;
+  if (cache.has(key)) return clone(cache.get(key));
+  let seed = 2166136261;
+  for (const ch of dateKey) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
+  const p = difficulty(n);
+  p.wolves = Math.max(1, p.wolves);
+  p.wolfSpeed = Math.max(p.wolfSpeed, 2);
+  p.mud = Math.max(2, p.mud);
+  p.duck = Math.max(0.08, p.duck);
+  p.goat = Math.max(0.08, p.goat);
+  p.pig = Math.max(0.06, p.pig);
+  p.hay = Math.max(3, p.hay);
+  p.fill = Math.min(0.9, p.fill + 0.03);
+  const best = bestOf(p, mulberry32(seed >>> 0));
+  finish(best, n);
+  best.seed = (seed >>> 0) % 100000;
+  cache.set(key, best);
+  return clone(best);
+}
+
 function clone(lv) {
-  return { ...lv, hay: lv.hay.slice(), animals: lv.animals.map(a => ({ ...a })) };
+  return { ...lv, hay: lv.hay.slice(), mud: lv.mud.slice(), wolves: lv.wolves.map(w => ({ ...w })), animals: lv.animals.map(a => ({ ...a })) };
 }
 
 // Бустер «Перемешать»: новые направления для оставшихся животных с гарантией решаемости.

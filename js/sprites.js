@@ -212,7 +212,64 @@ export function drawHay(ctx) {
   ctx.fillRect(0.15, -0.4, 0.05, 0.8);
 }
 
-const DRAW = { sheep: drawSheep, cow: drawCow, chicken: drawChicken, goat: drawGoat, pig: drawPig };
+
+function drawDuck(ctx) {
+  shadow(ctx, 0, 0.06, 0.3, 0.34);
+  // лапки
+  for (const s of [-1, 1]) ellipse(ctx, s * 0.12, 0.34, 0.07, 0.05, '#f28c28');
+  // хвостик
+  ctx.beginPath(); ctx.moveTo(-0.1, 0.32); ctx.lineTo(0.1, 0.32); ctx.lineTo(0, 0.46); ctx.closePath();
+  ctx.fillStyle = '#ffe9a8'; ctx.fill();
+  const g = ctx.createRadialGradient(-0.06, 0, 0.04, 0, 0.08, 0.34);
+  g.addColorStop(0, '#fff7cf'); g.addColorStop(1, '#ffdf6e');
+  ellipse(ctx, 0, 0.1, 0.26, 0.29, g);
+  ctx.strokeStyle = '#e9bf3c'; ctx.lineWidth = 0.022; ctx.stroke();
+  // крылышки
+  ellipse(ctx, -0.21, 0.12, 0.07, 0.16, '#ffd24a', 0.18);
+  ellipse(ctx, 0.21, 0.12, 0.07, 0.16, '#ffd24a', -0.18);
+  arrowMark(ctx, 0.14, 'rgba(150,100,20,0.35)');
+  // голова и широкий клюв
+  ellipse(ctx, 0, -0.2, 0.15, 0.15, '#ffe680');
+  ctx.beginPath(); ctx.roundRect(-0.09, -0.43, 0.18, 0.14, 0.06);
+  ctx.fillStyle = '#ff9a2e'; ctx.fill();
+  ellipse(ctx, 0, -0.33, 0.07, 0.02, '#e07812');
+  eyes(ctx, -0.22, 0.075, 0.038);
+  // хохолок
+  ellipse(ctx, 0, -0.08, 0.03, 0.05, '#ffd24a');
+}
+
+function drawWolf(ctx) {
+  shadow(ctx, 0, 0.1, 0.32, 0.44);
+  for (const [x, y] of [[-0.19, -0.08], [0.19, -0.08], [-0.19, 0.32], [0.19, 0.32]]) ellipse(ctx, x, y, 0.06, 0.07, '#4b4f5c');
+  // пушистый хвост
+  ellipse(ctx, 0, 0.5, 0.1, 0.17, '#6e7484');
+  ellipse(ctx, 0, 0.6, 0.06, 0.07, '#e9edf2');
+  const g = ctx.createRadialGradient(-0.08, 0, 0.05, 0, 0.1, 0.42);
+  g.addColorStop(0, '#a7adba'); g.addColorStop(1, '#7c8292');
+  ctx.beginPath(); ctx.roundRect(-0.26, -0.14, 0.52, 0.62, 0.24);
+  ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#5b6070'; ctx.lineWidth = 0.022; ctx.stroke();
+  ellipse(ctx, 0, 0.16, 0.08, 0.22, '#9399a8');
+  // уши торчком
+  for (const s of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(s * 0.06, -0.3); ctx.lineTo(s * 0.2, -0.42); ctx.lineTo(s * 0.2, -0.2); ctx.closePath();
+    ctx.fillStyle = '#5f6474'; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(s * 0.1, -0.3); ctx.lineTo(s * 0.18, -0.37); ctx.lineTo(s * 0.18, -0.25); ctx.closePath();
+    ctx.fillStyle = '#d99aa6'; ctx.fill();
+  }
+  ellipse(ctx, 0, -0.24, 0.17, 0.15, '#9aa0ae');
+  // вытянутая морда
+  ctx.beginPath(); ctx.moveTo(-0.08, -0.3); ctx.quadraticCurveTo(0, -0.56, 0.08, -0.3); ctx.closePath();
+  ctx.fillStyle = '#d8dce3'; ctx.fill();
+  ellipse(ctx, 0, -0.47, 0.035, 0.028, C.ink);
+  eyes(ctx, -0.26, 0.075, 0.036);
+  // хмурые брови
+  for (const s of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(s * 0.03, -0.31); ctx.lineTo(s * 0.12, -0.33);
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 0.025; ctx.lineCap = 'round'; ctx.stroke();
+  }
+}
+
+const DRAW = { sheep: drawSheep, cow: drawCow, chicken: drawChicken, goat: drawGoat, pig: drawPig, duck: drawDuck, wolf: drawWolf };
 
 const cache = new Map();
 // Возвращает { canvas, ox, oy } — canvas и смещение точки (0,0) внутри него в пикселях.
@@ -220,7 +277,7 @@ export function sprite(type, size, variant = '') {
   const key = `${type}|${variant}|${size}`;
   let s = cache.get(key);
   if (s) return s;
-  const len = type === 'hay' ? 1 : TYPES[type].len;
+  const len = TYPES[type] ? TYPES[type].len : 1;
   const pad = 0.12;
   const cw = Math.ceil(size * (1 + pad * 2));
   const ch = Math.ceil(size * (len + pad * 2));

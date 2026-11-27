@@ -38,6 +38,7 @@
       <p class="tagline">Выводи животных по одному — каждый ждёт, пока освободится дорожка.</p>
       <div class="home-actions">
         <button class="plank plank-big" id="btn-play">Играть <span class="sub" data-bind="levelLabel">Уровень 1</span></button>
+        <button class="plank plank-sun" id="btn-daily">📅 Испытание дня <span class="sub" data-bind="dailyLabel"></span></button>
         <button class="plank plank-green" id="btn-farm">🌾 Моя ферма <span class="dot" id="farm-dot" hidden></span></button>
       </div>
     </section>
@@ -48,7 +49,7 @@
         <button class="icon-btn" id="btn-back" aria-label="В меню">←</button>
         <div class="hud-mid">
           <div class="hud-level" data-bind="hudLevel">Уровень 1</div>
-          <div class="hearts" id="hearts"></div>
+          <div class="hud-row"><div class="hearts" id="hearts"></div><div class="hud-stars" id="hud-stars" aria-label="Звёзды за уровень"></div></div>
         </div>
         <div class="pill coin-pill"><span class="ico">🪙</span><b data-bind="coins">0</b></div>
       </header>
@@ -58,6 +59,7 @@
       </div>
       <footer class="boosters">
         <button class="booster" data-booster="hint"><span class="b-ico">💡</span><span class="b-name">Подсказка</span><span class="b-badge"></span></button>
+        <button class="booster" data-booster="undo"><span class="b-ico">↩️</span><span class="b-name">Отменить</span><span class="b-badge"></span></button>
         <button class="booster" data-booster="shuffle"><span class="b-ico">🔀</span><span class="b-name">Перемешать</span><span class="b-badge"></span></button>
         <button class="booster" data-booster="remove"><span class="b-ico">🧺</span><span class="b-name">Убрать</span><span class="b-badge"></span></button>
         <button class="booster" id="btn-restart"><span class="b-ico">↻</span><span class="b-name">Заново</span></button>
@@ -73,11 +75,27 @@
       </header>
       <div class="farm-scroll">
         <div class="farm-yard" id="farm-yard"></div>
-        <h2 class="farm-h">Грядки</h2>
-        <p class="farm-note">Посади семена, дождись урожая и собери монеты. Таймер идёт, даже когда игра закрыта.</p>
-        <div class="plots" id="plots"></div>
-        <h2 class="farm-h">Постройки</h2>
-        <div class="buildings" id="buildings"></div>
+        <div class="farm-bar" id="farm-bar"></div>
+        <nav class="farm-tabs" role="tablist" aria-label="Разделы фермы">
+          <button class="farm-tab on" role="tab" aria-selected="true" data-tab="plots"><span class="t-ico">🌱</span>Грядки<i class="t-dot" hidden></i></button>
+          <button class="farm-tab" role="tab" aria-selected="false" data-tab="buildings"><span class="t-ico">🏠</span>Постройки</button>
+          <button class="farm-tab" role="tab" aria-selected="false" data-tab="decor"><span class="t-ico">🌷</span>Украшения</button>
+          <button class="farm-tab" role="tab" aria-selected="false" data-tab="shop"><span class="t-ico">🎁</span>Лавка</button>
+        </nav>
+        <div class="farm-panel" data-panel="plots" role="tabpanel">
+          <p class="farm-note">Посади семена, дождись урожая и собери монеты. Таймер идёт, даже когда игра закрыта.</p>
+          <div class="plots" id="plots"></div>
+        </div>
+        <div class="farm-panel" data-panel="buildings" role="tabpanel" hidden>
+          <p class="farm-note">Каждую постройку можно улучшить до 3-го уровня — бонус станет больше.</p>
+          <div class="buildings" id="buildings"></div>
+        </div>
+        <div class="farm-panel" data-panel="decor" role="tabpanel" hidden>
+          <div id="decor"></div>
+        </div>
+        <div class="farm-panel" data-panel="shop" role="tabpanel" hidden>
+          <div id="shop"></div>
+        </div>
       </div>
     </section>
 

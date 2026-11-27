@@ -1,5 +1,6 @@
 // Игровое поле: логика хода, анимации и отрисовка на canvas.
-import { DX, DY, TYPES, generateLevel, buildOcc, probePath, reshuffleDirections, mulberry32 } from './levels.js';
+import { DX, DY, TYPES, generateLevel, buildOcc, probePath, canLeave, cellsOf, reshuffleDirections, mulberry32 } from './levels.js';
+import { currentTheme } from './themes.js';
 import { sprite } from './sprites.js';
 import { sfx, voiceOf } from './audio.js';
 
@@ -14,7 +15,8 @@ export class Game {
     this.opts = opts; // { hearts, hooks, vibro }
     this.hooks = opts.hooks;
     this.levelNum = levelNum;
-    this.level = generateLevel(levelNum);
+    this.level = opts.level || generateLevel(levelNum);
+    this.seed = typeof levelNum === 'number' ? levelNum : (this.level.seed || 1);
     this.level.animals.forEach((a, i) => {
       const t = TYPES[a.type];
       a.id = i;
@@ -29,6 +31,10 @@ export class Game {
       a.appear = 0;
     });
     this.occ = buildOcc(this.level.w, this.level.h, this.level.animals);
+    this.wolves = this.level.wolves.map(wf => ({ ...wf, cell: wf.start, k: 0, pause: 0.6, growl: 0, rot: wolfRot(wf) }));
+    this.wasted = 0;
+    this.undoStack = [];
+    this.stuckShown = false;
     this.maxHearts = opts.hearts;
     this.hearts = opts.hearts;
     this.mistakes = 0;
@@ -80,7 +86,17 @@ export class Game {
   }
 
   emitState() {
-    this.hooks.onState({ hearts: this.hearts, maxHearts: this.maxHearts, left: this.left, total: this.total });
+    this.hooks.onState({ hearts: this.hearts, maxHearts: this.maxHearts, left: this.left, total: this.total, wasted: this.wasted, stars: this.starsNow(), undo: this.undoStack.length });
+  }
+
+  // 3 звезды — без лишних ходов, 2 — немного лишних, иначе 1.
+  starsNow() {
+    if (this.wasted === 0) return 3;
+    return this.wasted <= 1 + Math.floor(this.total / 10) ? 2 : 1;
+  }
+
+  isLane(x, y) {
+    return this.wolves.some(wf => (wf.axis === 'row' ? y === wf.idx : x === wf.idx));
   }
 
   // ---------- раскладка ----------
@@ -102,51 +118,92 @@ export class Game {
 
   renderBackground() {
     const { W, H, dpr, s, bx, by } = this;
-    const { w, h, hay } = this.level;
+    const { w, h, hay, mud } = this.level;
+    const T = currentTheme();
     const c = document.createElement('canvas');
     c.width = this.canvas.width; c.height = this.canvas.height;
     const g = c.getContext('2d');
     g.scale(dpr, dpr);
     // луг вокруг загона
     const grd = g.createLinearGradient(0, 0, 0, H);
-    grd.addColorStop(0, '#a8dc82'); grd.addColorStop(1, '#8ccc6a');
+    grd.addColorStop(0, T.meadow[0]); grd.addColorStop(1, T.meadow[1]);
     g.fillStyle = grd; g.fillRect(0, 0, W, H);
-    const rng = mulberry32(this.levelNum * 31 + 7);
+    const rng = mulberry32(this.seed * 31 + 7);
     for (let i = 0; i < (W * H) / 900; i++) {
       const x = rng() * W, y = rng() * H;
       if (x > bx - s * 0.4 && x < bx + w * s + s * 0.4 && y > by - s * 0.4 && y < by + h * s + s * 0.4) continue;
       const r = rng();
       if (r < 0.08) {
-        g.fillStyle = ['#fff6c9', '#ffd1dc', '#ffffff', '#ffe27a'][Math.floor(rng() * 4)];
+        g.fillStyle = T.flowers[Math.floor(rng() * 4)];
         for (let k = 0; k < 5; k++) { g.beginPath(); g.arc(x + Math.cos(k * 1.256) * 2.6, y + Math.sin(k * 1.256) * 2.6, 2.2, 0, TAU); g.fill(); }
-        g.fillStyle = '#f2b33d'; g.beginPath(); g.arc(x, y, 1.8, 0, TAU); g.fill();
+        g.fillStyle = T.flowerMid; g.beginPath(); g.arc(x, y, 1.8, 0, TAU); g.fill();
       } else {
-        g.strokeStyle = 'rgba(70,140,50,0.35)'; g.lineWidth = 1.4; g.lineCap = 'round';
+        g.strokeStyle = T.grass; g.lineWidth = 1.4; g.lineCap = 'round';
         g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x - 4, y - 5); g.moveTo(x, y); g.lineTo(x, y - 7); g.moveTo(x + 3, y); g.lineTo(x + 4.5, y - 5); g.stroke();
       }
     }
     // земля загона
     const pad = s * 0.16;
-    g.fillStyle = 'rgba(60,110,40,0.25)';
+    g.fillStyle = T.shadow;
     g.beginPath(); g.roundRect(bx - pad + 3, by - pad + 5, w * s + pad * 2, h * s + pad * 2, s * 0.3); g.fill();
-    g.fillStyle = '#6fb552';
+    g.fillStyle = T.board;
     g.beginPath(); g.roundRect(bx - pad, by - pad, w * s + pad * 2, h * s + pad * 2, s * 0.3); g.fill();
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      g.fillStyle = (x + y) % 2 ? '#79bf5a' : '#83c963';
+      g.fillStyle = (x + y) % 2 ? T.tiles[1] : T.tiles[0];
       g.beginPath(); g.roundRect(bx + x * s + 1.5, by + y * s + 1.5, s - 3, s - 3, s * 0.18); g.fill();
+    }
+    // тропинки волков
+    for (const wf of this.wolves) {
+      g.fillStyle = T.lane;
+      g.beginPath();
+      if (wf.axis === 'row') g.roundRect(bx + 3, by + wf.idx * s + s * 0.14, w * s - 6, s * 0.72, s * 0.3);
+      else g.roundRect(bx + wf.idx * s + s * 0.14, by + 3, s * 0.72, h * s - 6, s * 0.3);
+      g.fill();
+      g.fillStyle = 'rgba(90,60,40,0.22)';
+      const n = wf.axis === 'row' ? w : h;
+      for (let i = 0; i < n; i++) {
+        const along = (i + 0.5) * s, side = (i % 2 ? 0.38 : 0.62) * s;
+        const px = wf.axis === 'row' ? bx + along : bx + wf.idx * s + side;
+        const py = wf.axis === 'row' ? by + wf.idx * s + side : by + along;
+        const r = s * 0.05;
+        g.beginPath(); g.arc(px, py, r * 1.3, 0, TAU); g.fill();
+        for (let k = -1; k <= 1; k++) { g.beginPath(); g.arc(px + k * r * 1.3, py - r * 2.1, r * 0.6, 0, TAU); g.fill(); }
+      }
+    }
+    // лужи
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (!mud[y * w + x]) continue;
+      const cx = bx + (x + 0.5) * s, cy = by + (y + 0.5) * s;
+      const r2 = mulberry32(this.seed * 131 + y * w + x);
+      g.fillStyle = T.mud[0];
+      g.beginPath();
+      for (let i = 0; i <= 14; i++) {
+        const a = (i / 14) * TAU, rr = s * (0.4 + r2() * 0.07);
+        const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr * 0.8;
+        i ? g.lineTo(px, py) : g.moveTo(px, py);
+      }
+      g.closePath(); g.fill();
+      g.fillStyle = T.mud[1];
+      g.beginPath(); g.ellipse(cx, cy + s * 0.02, s * 0.3, s * 0.21, 0, 0, TAU); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,0.28)'; g.lineWidth = Math.max(1, s * 0.025);
+      g.beginPath(); g.ellipse(cx + s * 0.04, cy + s * 0.04, s * 0.16, s * 0.09, 0, Math.PI * 1.1, Math.PI * 1.9); g.stroke();
+      g.beginPath(); g.ellipse(cx + s * 0.04, cy + s * 0.04, s * 0.25, s * 0.15, 0, Math.PI * 0.15, Math.PI * 0.6); g.stroke();
+      g.fillStyle = 'rgba(255,255,255,0.4)';
+      g.beginPath(); g.arc(cx - s * 0.17, cy - s * 0.08, s * 0.035, 0, TAU); g.fill();
+      g.beginPath(); g.arc(cx + s * 0.2, cy - s * 0.1, s * 0.022, 0, TAU); g.fill();
     }
     // забор
     const fx = bx - pad, fy = by - pad, fw = w * s + pad * 2, fh = h * s + pad * 2;
     g.lineCap = 'round';
-    for (const [off, col, lw] of [[0, '#8a5a35', s * 0.11], [0, '#c48a55', s * 0.065]]) {
+    for (const [off, col, lw] of [[0, T.fence[0], s * 0.11], [0, T.fence[1], s * 0.065]]) {
       g.strokeStyle = col; g.lineWidth = lw;
       g.beginPath(); g.roundRect(fx + off, fy + off, fw, fh, s * 0.3); g.stroke();
     }
     const post = (x, y) => {
       const r = s * 0.11;
-      g.fillStyle = '#7a4c2c'; g.beginPath(); g.roundRect(x - r, y - r + 2, r * 2, r * 2, r * 0.5); g.fill();
-      g.fillStyle = '#d39a62'; g.beginPath(); g.roundRect(x - r, y - r, r * 2, r * 2, r * 0.5); g.fill();
-      g.fillStyle = '#e8b886'; g.beginPath(); g.arc(x - r * 0.3, y - r * 0.3, r * 0.3, 0, TAU); g.fill();
+      g.fillStyle = T.post[0]; g.beginPath(); g.roundRect(x - r, y - r + 2, r * 2, r * 2, r * 0.5); g.fill();
+      g.fillStyle = T.post[1]; g.beginPath(); g.roundRect(x - r, y - r, r * 2, r * 2, r * 0.5); g.fill();
+      g.fillStyle = T.post[2]; g.beginPath(); g.arc(x - r * 0.3, y - r * 0.3, r * 0.3, 0, TAU); g.fill();
     };
     for (let x = 0; x <= w; x++) { post(bx + x * s, fy); post(bx + x * s, fy + fh); }
     for (let y = 1; y < h; y++) { post(fx, by + y * s); post(fx + fw, by + y * s); }
@@ -185,6 +242,7 @@ export class Game {
     if (this.removeMode) { this.removeAnimal(a); return; }
     if (this.hint && this.hint.id === id) this.hint = null;
     if (a.sleep) {
+      this.pushUndo();
       a.sleep = false;
       a.anim = { kind: 'wake', t: 0 };
       sfx.wake();
@@ -193,11 +251,46 @@ export class Game {
     }
     const res = probePath(this.level, this.occ, id);
     const t = TYPES[a.type];
-    if (res.free) {
-      a.gone = true;
+    // впереди животное, которое ещё уходит через тропинку волка, — просто ждём
+    if (res.blocker && res.blocker.kind === 'animal' && this.level.animals[res.blocker.id].pending) return;
+    if (!res.free && t.turns && res.blocker.kind !== 'mud') { this.turnDuck(a); return; }
+    if (!res.free && res.steps === 0) {
+      // идти некуда: качнулся и остался на месте, ход не считается
       a.busy = true;
-      for (let k = 0; k < this.occ.length; k++) if (this.occ[k] === id) this.occ[k] = -1;
-      a.anim = { kind: 'exit', t: 0, sx: a.cx, sy: a.cy, dist: res.steps + t.len + 1.6, fadeFrom: res.steps + t.len - 0.2 };
+      a.anim = { kind: 'bump', t: 0, sx: a.cx, sy: a.cy, dist: 0.3, blocker: res.blocker, hit: false };
+      this.combo = 0;
+      return;
+    }
+    const snap = this.pushUndo();
+    const exit = res.free;
+    const origCells = cellsOf(a);
+    const ox = a.x, oy = a.y;
+    // докуда идёт тело животного и пересекает ли оно тропинку волка
+    let laneMax = null;
+    if (this.wolves.length) {
+      const far = exit ? Math.max(this.level.w, this.level.h) : res.steps;
+      for (let u = -(t.len - 1); u <= far; u++) {
+        const x = ox + DX[a.dir] * u, y = oy + DY[a.dir] * u;
+        if (x < 0 || y < 0 || x >= this.level.w || y >= this.level.h) continue;
+        if (this.isLane(x, y)) laneMax = u;
+      }
+    }
+    const dist = exit ? res.steps + t.len + 1.6 : res.steps;
+    const safeAt = laneMax === null ? 0 : Math.min(dist, laneMax + t.len - 1 + 0.75);
+    const mv = { exit, ox, oy, origCells, destCells: [], safeAt, pending: safeAt > 0, snap };
+    if (!exit) {
+      a.x += DX[a.dir] * res.steps; a.y += DY[a.dir] * res.steps;
+      mv.destCells = cellsOf(a);
+    }
+    const w = this.level.w;
+    if (mv.pending) {
+      a.pending = true;
+      for (const [x, y] of mv.destCells) this.occ[y * w + x] = id;
+    } else this.commitMove(a, mv);
+    a.busy = true;
+    a.mv = mv;
+    if (exit) {
+      a.anim = { kind: 'exit', t: 0, sx: a.cx, sy: a.cy, dist, fadeFrom: res.steps + t.len - 0.2 };
       voiceOf(a.type)();
       const now = performance.now();
       this.combo = now - this.lastExit < 1400 ? this.combo + 1 : 1;
@@ -208,16 +301,63 @@ export class Game {
         this.floater(a.cx, a.cy - 0.5, `Комбо ×${this.combo}`, '#ffe066', 1.1);
       }
       this.dust(a.cx, a.cy, 5);
-      this.emitState();
     } else {
-      a.busy = true;
-      a.anim = { kind: 'bump', t: 0, sx: a.cx, sy: a.cy, dist: res.steps + 0.3, blocker: res.blocker, hit: false };
-      this.hearts = Math.max(0, this.hearts - 1);
-      this.mistakes++;
+      const intoMud = res.blocker.kind === 'mud';
+      a.anim = { kind: 'slide', t: 0, sx: a.cx, sy: a.cy, dist, blocker: res.blocker, mud: intoMud, hit: false };
+      sfx.step();
       this.combo = 0;
-      if (this.hearts === 0) { this.locked = true; this.pendingLose = true; }
-      this.emitState();
+      if (!intoMud) this.wasted++;
     }
+    this.emitState();
+  }
+
+  // Освобождаем старые клетки (и помечаем уход), когда животное точно не встретит волка.
+  commitMove(a, mv) {
+    const w = this.level.w;
+    for (const [x, y] of mv.origCells) if (this.occ[y * w + x] === a.id) this.occ[y * w + x] = -1;
+    if (mv.exit) a.gone = true;
+    else for (const [x, y] of mv.destCells) this.occ[y * w + x] = a.id;
+    a.pending = false;
+    mv.pending = false;
+  }
+
+  turnDuck(a) {
+    this.pushUndo();
+    const from = a.rot;
+    a.dir = (a.dir + 1) % 4;
+    a.busy = true;
+    a.anim = { kind: 'spin', t: 0, from, to: from + Math.PI / 2, dur: 0.22 };
+    this.wasted++;
+    this.combo = 0;
+    sfx.duck();
+    this.emitState();
+  }
+
+  // Животное врезалось в волка: пугается и бежит на старое место.
+  wolfHit(a, wf) {
+    const mv = a.mv, w = this.level.w;
+    if (!mv.exit) {
+      for (const [x, y] of mv.destCells) if (this.occ[y * w + x] === a.id) this.occ[y * w + x] = -1;
+      a.x = mv.ox; a.y = mv.oy;
+      for (const [x, y] of mv.origCells) this.occ[y * w + x] = a.id;
+    }
+    a.pending = false;
+    a.anim = { kind: 'scared', t: 0, fx: a.cx, fy: a.cy, alpha: a.alpha };
+    a.alpha = 1;
+    a.mv = null;
+    const si = this.undoStack.lastIndexOf(mv.snap);
+    if (si >= 0) this.undoStack.splice(si, 1);
+    this.hearts = Math.max(0, this.hearts - 1);
+    this.wasted++;
+    this.mistakes++;
+    this.combo = 0;
+    wf.growl = 0.9;
+    sfx.wolf();
+    if (this.opts.vibro && navigator.vibrate) navigator.vibrate([60, 40, 60]);
+    this.floater(a.cx, a.cy - 0.4, 'Волк!', '#ff5a4e', 1.2);
+    this.hooks.onMistake();
+    if (this.hearts === 0) { this.locked = true; this.pendingLose = true; }
+    this.emitState();
   }
 
   removeAnimal(a) {
@@ -226,36 +366,85 @@ export class Game {
     a.gone = true;
     a.busy = true;
     for (let k = 0; k < this.occ.length; k++) if (this.occ[k] === a.id) this.occ[k] = -1;
+    for (const snap of this.undoStack) snap[a.id].gone = true;
     a.anim = { kind: 'poof', t: 0 };
     sfx.poof();
     this.dust(a.cx, a.cy, 14, '#ffffff');
     this.removeMode = false;
+    this.stuckShown = false;
     this.emitState();
   }
 
+  // ---------- отмена хода ----------
+  pushUndo() {
+    const snap = this.level.animals.map(a => ({ x: a.x, y: a.y, dir: a.dir, gone: a.gone, sleep: a.sleep }));
+    this.undoStack.push(snap);
+    if (this.undoStack.length > 60) this.undoStack.shift();
+    return snap;
+  }
+
+  canUndo() { return this.undoStack.length > 0; }
+
+  undo() {
+    const snap = this.undoStack.pop();
+    if (!snap) return false;
+    this.level.animals.forEach((a, i) => {
+      const v = snap[i];
+      const back = a.gone && !v.gone;
+      a.x = v.x; a.y = v.y; a.dir = v.dir; a.gone = v.gone; a.sleep = v.sleep;
+      a.anim = null; a.busy = false; a.pending = false; a.mv = null;
+      a.rot = a.dir * Math.PI / 2;
+      const c = centerOf(a); a.cx = c.x; a.cy = c.y;
+      a.alpha = 1; a.scale = 1; a.lift = 0;
+      if (back) { a.done = false; a.appear = 0; }
+    });
+    this.occ = buildOcc(this.level.w, this.level.h, this.level.animals);
+    this.hint = null;
+    this.stuckShown = false;
+    sfx.undo();
+    this.emitState();
+    return true;
+  }
+
+  // Может ли хоть кто-то сдвинуться (уйти, пройти вперёд или развернуться)?
+  anyMove() {
+    const { animals } = this.level;
+    for (let i = 0; i < animals.length; i++) {
+      const a = animals[i];
+      if (a.gone) continue;
+      if (TYPES[a.type].turns) { if (canLeave(this.level, this.occ, i)) return true; continue; }
+      const r = probePath(this.level, this.occ, i);
+      if (r.free || r.steps > 0) return true;
+    }
+    return false;
+  }
+
   // ---------- бустеры ----------
+  // Подсказка: животное, которое можно вывести без риска (лужи не помеха),
+  // из них — то, что освобождает больше всего соседей. null — безопасных ходов нет.
   showHint() {
     const free = [];
     const { animals } = this.level;
     animals.forEach((a, i) => {
-      if (a.gone) return;
-      if (probePath(this.level, this.occ, i).free) free.push(i);
+      if (!a.gone && !a.busy && canLeave(this.level, this.occ, i)) free.push(i);
     });
     if (!free.length) return false;
-    // выбираем того, кто освобождает больше других
     const blockedBy = new Map();
     animals.forEach((a, i) => {
       if (a.gone) return;
-      const r = probePath(this.level, this.occ, i);
-      if (!r.free && r.blocker.kind === 'animal') blockedBy.set(r.blocker.id, (blockedBy.get(r.blocker.id) || 0) + 1);
+      const r = probePath(this.level, this.occ, i, true);
+      if (!r.free && r.blocker && r.blocker.kind === 'animal') blockedBy.set(r.blocker.id, (blockedBy.get(r.blocker.id) || 0) + 1);
     });
-    free.sort((p, q) => (blockedBy.get(q) || 0) - (blockedBy.get(p) || 0));
+    // уточку, которую надо разворачивать, советуем в последнюю очередь
+    const turnCost = i => (probePath(this.level, this.occ, i, true).free ? 0 : 1);
+    free.sort((p, q) => turnCost(p) - turnCost(q) || (blockedBy.get(q) || 0) - (blockedBy.get(p) || 0));
     this.hint = { id: free[0], t: 0 };
     sfx.hint();
     return true;
   }
 
   shuffle() {
+    if (this.level.animals.some(a => a.busy && !a.gone)) return false;
     const res = reshuffleDirections(this.level);
     if (!res) return false;
     res.forEach((v, i) => {
@@ -273,7 +462,10 @@ export class Game {
     });
     this.occ = buildOcc(this.level.w, this.level.h, this.level.animals);
     this.hint = null;
+    this.undoStack = [];
+    this.stuckShown = false;
     sfx.shuffle();
+    this.emitState();
     return true;
   }
 
@@ -282,11 +474,12 @@ export class Game {
   // бустеры нельзя применять, пока кто-то врезается или поле закрыто
   canUseBooster() {
     if (this.locked || this.finished) return false;
-    return !this.level.animals.some(a => !a.gone && a.anim && (a.anim.kind === 'bump' || a.anim.kind === 'spin'));
+    return !this.level.animals.some(a => !a.gone && a.busy);
   }
 
   continueWithHeart() {
     this.hearts = 1;
+    this.stuckShown = false;
     this.locked = false;
     this.pendingLose = false;
     this.emitState();
@@ -317,6 +510,7 @@ export class Game {
   update(dt) {
     const { animals } = this.level;
     let exiting = 0;
+    for (const wf of this.wolves) this.updateWolf(wf, dt);
     for (const a of animals) {
       a.appear = Math.min(1, a.appear + dt * 3.2);
       const an = a.anim;
@@ -332,7 +526,51 @@ export class Game {
         a.alpha = clamp(1 - (d - an.fadeFrom) / 1.2, 0, 1);
         a.lift = t.jumpsHay ? this.hopOverHay(a) : 0;
         if (Math.floor(d * 2) !== an.stepTick) { an.stepTick = Math.floor(d * 2); if (Math.random() < 0.5) this.particles.push({ x: a.cx - DX[a.dir] * 0.3, y: a.cy - DY[a.dir] * 0.3, vx: 0, vy: 0, life: 0, max: 0.35, r: 0.07, color: 'rgba(255,255,255,0.6)' }); }
+        if (this.checkWolf(a, d)) continue;
         if (d >= an.dist) { a.anim = null; a.done = true; }
+      } else if (an.kind === 'slide') {
+        const sp = t.speed * 0.8;
+        const d = Math.min(an.dist, sp * an.t * an.t / (an.t + 0.1));
+        a.cx = an.sx + DX[a.dir] * d;
+        a.cy = an.sy + DY[a.dir] * d;
+        a.lift = t.jumpsHay ? this.hopOverHay(a) : 0;
+        if (this.checkWolf(a, d)) continue;
+        if (d >= an.dist) {
+          if (a.mv && a.mv.pending) this.commitMove(a, a.mv);
+          a.mv = null;
+          a.lift = 0;
+          const b = an.blocker;
+          if (an.mud) {
+            sfx.splash();
+            this.dust(a.cx, a.cy, 8, 'rgba(120,80,50,0.8)');
+            this.floater(a.cx, a.cy - 0.5, 'Плюх!', '#f1d3a8');
+            a.anim = { kind: 'shake', t: 0 };
+          } else {
+            sfx.bump();
+            if (this.opts.vibro && navigator.vibrate) navigator.vibrate(25);
+            if (b.kind === 'animal' && !animals[b.id].anim) animals[b.id].anim = { kind: 'shake', t: 0 };
+            this.dust(a.cx + DX[a.dir] * 0.45, a.cy + DY[a.dir] * 0.45, 5, 'rgba(255,240,200,0.9)');
+            this.floater(a.cx, a.cy - 0.5, 'Лишний ход', '#ffd2a0', 0.8);
+            a.anim = { kind: 'settle', t: 0 };
+          }
+          const c = centerOf(a); a.cx = c.x; a.cy = c.y;
+          a.busy = false;
+        }
+      } else if (an.kind === 'settle') {
+        if (an.t > 0.18) a.anim = null;
+      } else if (an.kind === 'scared') {
+        const k = clamp(an.t / 0.4, 0, 1);
+        const c = centerOf(a);
+        const e = 1 - Math.pow(1 - k, 3);
+        a.cx = an.fx + (c.x - an.fx) * e;
+        a.cy = an.fy + (c.y - an.fy) * e;
+        a.lift = Math.sin(k * Math.PI) * 0.2;
+        if (k >= 1) {
+          a.cx = c.x; a.cy = c.y; a.lift = 0;
+          a.anim = { kind: 'shake', t: 0 };
+          a.busy = false;
+          if (this.pendingLose && !this.finished) { this.pendingLose = false; this.hooks.onLose(); }
+        }
       } else if (an.kind === 'bump') {
         const sp = t.speed * 0.9;
         const tOut = Math.max(0.09, an.dist / sp);
@@ -342,22 +580,15 @@ export class Game {
           if (!an.hit) {
             an.hit = true;
             sfx.bump();
-            if (this.opts.vibro && navigator.vibrate) navigator.vibrate(50);
             const b = an.blocker;
-            if (b.kind === 'animal') {
+            if (b && b.kind === 'animal') {
               const ba = animals[b.id];
               if (!ba.anim) ba.anim = { kind: 'shake', t: 0 };
             }
-            this.floater(b.x + 0.5, b.y + 0.2, '✕', '#ff5a4e', 1.2);
-            this.dust(a.cx + DX[a.dir] * 0.45, a.cy + DY[a.dir] * 0.45, 6, 'rgba(255,240,200,0.9)');
-            this.hooks.onMistake();
           }
           const back = (an.t - tOut) / 0.22;
           d = an.dist * (1 - easeOutBack(clamp(back, 0, 1)));
-          if (back >= 1) {
-            d = 0; a.anim = null; a.busy = false;
-            if (this.pendingLose && !this.finished) { this.pendingLose = false; this.hooks.onLose(); }
-          }
+          if (back >= 1) { d = 0; a.anim = null; a.busy = false; }
         }
         a.cx = an.sx + DX[a.dir] * d;
         a.cy = an.sy + DY[a.dir] * d;
@@ -371,7 +602,8 @@ export class Game {
         a.rot += dt * 12;
         if (an.t > 0.3) { a.anim = null; a.done = true; }
       } else if (an.kind === 'spin') {
-        const k = clamp(an.t / 0.45, 0, 1);
+        const dur = an.dur || 0.45;
+        const k = clamp(an.t / dur, 0, 1);
         a.rot = an.from + (an.to - an.from) * (1 - Math.pow(1 - k, 3));
         if (k >= 1) {
           a.rot = a.dir * Math.PI / 2; a.anim = null; a.busy = false;
@@ -387,8 +619,66 @@ export class Game {
 
     if (!this.finished && animals.every(a => a.gone) && exiting === 0 && animals.every(a => !a.anim)) {
       this.finished = true;
-      this.winTimer = setTimeout(() => { if (!this.destroyed) this.hooks.onWin({ mistakes: this.mistakes, comboCoins: this.comboCoins }); }, 250);
+      this.winTimer = setTimeout(() => { if (!this.destroyed) this.hooks.onWin({ mistakes: this.mistakes, wasted: this.wasted, stars: this.starsNow(), comboCoins: this.comboCoins }); }, 250);
     }
+    // тупик: никто не может сдвинуться
+    if (!this.finished && !this.locked && !this.stuckShown && this.left > 0 && !animals.some(a => !a.done && (a.busy || a.anim)) && !this.anyMove()) {
+      this.stuckShown = true;
+      this.hooks.onStuck();
+    }
+  }
+
+  // ---------- волк ----------
+  laneCellFree(wf, c) {
+    const { w, h, hay } = this.level;
+    const n = wf.axis === 'row' ? w : h;
+    if (c < 0 || c >= n) return false;
+    const k = wf.axis === 'row' ? wf.idx * w + c : c * w + wf.idx;
+    return this.occ[k] < 0 && !hay[k];
+  }
+
+  updateWolf(wf, dt) {
+    if (wf.growl > 0) wf.growl -= dt;
+    const target = wf.dir > 0 ? (wf.axis === 'row' ? 1 : 2) : (wf.axis === 'row' ? 3 : 0);
+    let to = target * Math.PI / 2;
+    while (to - wf.rot > Math.PI) to -= TAU;
+    while (to - wf.rot < -Math.PI) to += TAU;
+    wf.rot += (to - wf.rot) * Math.min(1, dt * 12);
+    if (wf.growl > 0.3) return;
+    if (wf.pause > 0) { wf.pause -= dt; return; }
+    if (wf.k === 0 && !this.laneCellFree(wf, wf.cell + wf.dir)) {
+      wf.dir = -wf.dir;
+      wf.pause = 0.35;
+      return;
+    }
+    // клетка впереди внезапно занята — разворачиваемся на ходу
+    if (wf.k > 0 && !this.laneCellFree(wf, wf.cell + wf.dir) && wf.k < 0.5) {
+      wf.cell += wf.dir; wf.dir = -wf.dir; wf.k = 1 - wf.k;
+    }
+    wf.k += wf.speed * dt;
+    if (wf.k >= 1) { wf.cell += wf.dir; wf.k = 0; }
+  }
+
+  wolfPos(wf) {
+    const along = wf.cell + wf.dir * wf.k + 0.5;
+    return wf.axis === 'row' ? { x: along, y: wf.idx + 0.5 } : { x: wf.idx + 0.5, y: along };
+  }
+
+  // Пока животное идёт через тропинку, проверяем столкновение. После неё — фиксируем ход.
+  checkWolf(a, d) {
+    const mv = a.mv;
+    if (!mv || !mv.pending) return false;
+    const t = TYPES[a.type];
+    const hx = a.cx + DX[a.dir] * (t.len - 1) / 2, hy = a.cy + DY[a.dir] * (t.len - 1) / 2;
+    for (const wf of this.wolves) {
+      const p = this.wolfPos(wf);
+      for (let i = 0; i < t.len; i++) {
+        const bx = hx - DX[a.dir] * i, by = hy - DY[a.dir] * i;
+        if (Math.max(Math.abs(bx - p.x), Math.abs(by - p.y)) < 0.74) { this.wolfHit(a, wf); return true; }
+      }
+    }
+    if (d >= mv.safeAt) this.commitMove(a, mv);
+    return false;
   }
 
   hopOverHay(a) {
@@ -481,6 +771,27 @@ export class Game {
       }
     }
 
+    for (const wf of this.wolves) {
+      const p = this.wolfPos(wf);
+      const sp = sprite('wolf', this.spriteSize);
+      const moving = wf.pause <= 0 && wf.growl <= 0.3;
+      const bob = moving ? Math.sin(this.time * 14) * 0.04 : 0;
+      const growl = wf.growl > 0 ? 1 + Math.sin(this.time * 40) * 0.05 + 0.08 : 1;
+      ctx.save();
+      ctx.translate(bx + p.x * s, by + p.y * s);
+      ctx.rotate(wf.rot + bob);
+      ctx.scale(growl, growl);
+      ctx.drawImage(sp.canvas, -sp.ox / dpr, -sp.oy / dpr, sp.canvas.width / dpr, sp.canvas.height / dpr);
+      ctx.restore();
+      if (wf.growl > 0) {
+        ctx.font = `900 ${Math.round(s * 0.34)}px Nunito, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ff5a4e';
+        ctx.fillText('Р-р-р!', bx + p.x * s, by + (p.y - 0.62) * s);
+        ctx.textAlign = 'start';
+      }
+    }
+
     for (const p of this.particles) {
       const k = 1 - p.life / p.max;
       ctx.globalAlpha = k;
@@ -501,6 +812,11 @@ export class Game {
     ctx.globalAlpha = 1;
     ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
   }
+}
+
+function wolfRot(wf) {
+  const d = wf.dir > 0 ? (wf.axis === 'row' ? 1 : 2) : (wf.axis === 'row' ? 3 : 0);
+  return d * Math.PI / 2;
 }
 
 function centerOf(a) {
