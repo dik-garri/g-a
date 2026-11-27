@@ -263,6 +263,68 @@ function firstLevel() {
   return { w, h, hay: new Uint8Array(w * h), mud: new Uint8Array(w * h), wolves: [], animals };
 }
 
+// Сколько вариантов хода в среднем у игрока: выводим животных по одному и считаем,
+// скольким сейчас можно уйти (уточка, смотрящая в стену, считается вариантом только если других нет).
+// -1 — уровень не решается.
+export function branching(lv) {
+  const { w, h, animals } = lv;
+  const occ = buildOcc(w, h, animals.map(a => ({ ...a, gone: false })));
+  const gone = new Uint8Array(animals.length);
+  let left = animals.length, total = 0, steps = 0, start = -1;
+  while (left) {
+    let strict = 0, pick = -1, flex = -1;
+    for (let i = 0; i < animals.length; i++) {
+      if (gone[i]) continue;
+      if (probePath(lv, occ, i, true).free) { strict++; if (pick < 0) pick = i; }
+      else if (flex < 0 && TYPES[animals[i].type].turns && canLeave(lv, occ, i)) flex = i;
+    }
+    if (pick < 0) pick = flex;
+    if (pick < 0) return -1;
+    total += Math.max(strict, 1); steps++;
+    if (start < 0) start = strict;
+    gone[pick] = 1; left--;
+    for (let k = 0; k < occ.length; k++) if (occ[k] === pick) occ[k] = -1;
+  }
+  // начальная развилка заметнее всего — учитываем её отдельно
+  return total / steps + start * 0.25;
+}
+
+// Усложнение: разворачиваем животных так, чтобы они сильнее перекрывали друг друга,
+// пока уровень остаётся решаемым и вариантов хода не меньше floor.
+function tighten(lv, rng, passes, floor) {
+  let best = branching(lv);
+  if (best < 0) return lv;
+  for (let pass = 0; pass < passes && best > floor; pass++) {
+    let improved = false;
+    for (const i of shuffled(lv.animals.map((_, k) => k), rng)) {
+      const a = lv.animals[i];
+      const t = TYPES[a.type];
+      const old = { x: a.x, y: a.y, dir: a.dir };
+      const opts = t.len === 1
+        ? [0, 1, 2, 3].filter(d => d !== a.dir).map(d => ({ x: a.x, y: a.y, dir: d }))
+        : [{ x: a.x - DX[a.dir] * (t.len - 1), y: a.y - DY[a.dir] * (t.len - 1), dir: (a.dir + 2) % 4 }];
+      let bestOpt = null;
+      for (const o of shuffled(opts, rng)) {
+        Object.assign(a, o);
+        const sc = branching(lv);
+        if (sc >= 0 && sc < best - 1e-9 && (!bestOpt || sc < bestOpt.sc)) bestOpt = { ...o, sc };
+      }
+      if (bestOpt) { Object.assign(a, { x: bestOpt.x, y: bestOpt.y, dir: bestOpt.dir }); best = bestOpt.sc; improved = true; }
+      else Object.assign(a, old);
+      if (best <= floor) break;
+    }
+    if (!improved) break;
+  }
+  return lv;
+}
+
+// Насколько сильно сжимать уровень: до 12-го — как есть, дальше всё теснее.
+function tightness(n) {
+  if (n < 12) return null;
+  if (n < 20) return { passes: 2, floor: 9.5 - (n - 12) * 0.25 };
+  return { passes: 6, floor: Math.max(3.2, 5.6 - (n - 20) * 0.12) };
+}
+
 function bestOf(p, rng, tries = 10) {
   let best, bestScore = -Infinity;
   for (let i = 0; i < tries; i++) {
@@ -276,6 +338,13 @@ function bestOf(p, rng, tries = 10) {
 // Минимум ходов: по тапу на каждого (хрюше — два) плюс по тапу на каждую лужу на пути.
 function finish(lv, number) {
   lv.number = number;
+  const { w, h, mud } = lv;
+  for (const a of lv.animals) {
+    a.muds = 0;
+    if (TYPES[a.type].mudProof) continue;
+    let x = a.x + DX[a.dir], y = a.y + DY[a.dir];
+    while (x >= 0 && y >= 0 && x < w && y < h) { if (mud[y * w + x]) a.muds++; x += DX[a.dir]; y += DY[a.dir]; }
+  }
   lv.par = lv.animals.reduce((s, a) => s + TYPES[a.type].taps + (a.muds || 0), 0);
   return lv;
 }
@@ -283,7 +352,10 @@ function finish(lv, number) {
 const cache = new Map();
 export function generateLevel(n) {
   if (cache.has(n)) return clone(cache.get(n));
-  const best = n === 1 ? firstLevel() : bestOf(difficulty(n), mulberry32(n * 7919 + 1337));
+  const rng = mulberry32(n * 7919 + 1337);
+  const best = n === 1 ? firstLevel() : bestOf(difficulty(n), rng);
+  const tt = tightness(n);
+  if (tt) tighten(best, rng, tt.passes, tt.floor);
   finish(best, n);
   cache.set(n, best);
   return clone(best);
@@ -304,7 +376,9 @@ export function generateDaily(dateKey, n) {
   p.pig = Math.max(0.06, p.pig);
   p.hay = Math.max(3, p.hay);
   p.fill = Math.min(0.9, p.fill + 0.03);
-  const best = bestOf(p, mulberry32(seed >>> 0));
+  const rng = mulberry32(seed >>> 0);
+  const best = bestOf(p, rng);
+  tighten(best, rng, 6, 3.4);
   finish(best, n);
   best.seed = (seed >>> 0) % 100000;
   cache.set(key, best);
