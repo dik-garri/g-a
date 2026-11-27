@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#8ccc6a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Тесный загон">
+  <meta name="description" content="Тесный загон — головоломка про ферму: выведи всех животных из загона в правильном порядке.">
+  <title>Тесный загон</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Balsamiq+Sans:wght@700&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- Главный экран -->
+    <section class="screen" id="home">
+      <div class="home-top">
+        <div class="pill coin-pill"><span class="ico">🪙</span><b data-bind="coins">0</b></div>
+        <div class="pill star-pill"><span class="ico">⭐</span><b data-bind="stars">0</b></div>
+        <button class="icon-btn" id="btn-settings" aria-label="Настройки">⚙️</button>
+      </div>
+      <div class="sign">
+        <div class="sign-board">
+          <h1>Тесный<br>загон</h1>
+        </div>
+        <div class="sign-legs"><i></i><i></i></div>
+      </div>
+      <canvas id="home-art" aria-hidden="true"></canvas>
+      <p class="tagline">Выводи животных по одному — каждый ждёт, пока освободится дорожка.</p>
+      <div class="home-actions">
+        <button class="plank plank-big" id="btn-play">Играть <span class="sub" data-bind="levelLabel">Уровень 1</span></button>
+        <button class="plank plank-green" id="btn-farm">🌾 Моя ферма <span class="dot" id="farm-dot" hidden></span></button>
+      </div>
+    </section>
+
+    <!-- Игра -->
+    <section class="screen" id="play" hidden>
+      <header class="hud">
+        <button class="icon-btn" id="btn-back" aria-label="В меню">←</button>
+        <div class="hud-mid">
+          <div class="hud-level" data-bind="hudLevel">Уровень 1</div>
+          <div class="hearts" id="hearts"></div>
+        </div>
+        <div class="pill coin-pill"><span class="ico">🪙</span><b data-bind="coins">0</b></div>
+      </header>
+      <div class="progress"><div class="progress-fill" id="progress-fill"></div><span id="progress-text">0 / 0</span></div>
+      <div id="stage"><canvas id="board"></canvas>
+        <div class="banner" id="banner" hidden></div>
+      </div>
+      <footer class="boosters">
+        <button class="booster" data-booster="hint"><span class="b-ico">💡</span><span class="b-name">Подсказка</span><span class="b-badge"></span></button>
+        <button class="booster" data-booster="shuffle"><span class="b-ico">🔀</span><span class="b-name">Перемешать</span><span class="b-badge"></span></button>
+        <button class="booster" data-booster="remove"><span class="b-ico">🧺</span><span class="b-name">Убрать</span><span class="b-badge"></span></button>
+        <button class="booster" id="btn-restart"><span class="b-ico">↻</span><span class="b-name">Заново</span></button>
+      </footer>
+    </section>
+
+    <!-- Ферма -->
+    <section class="screen" id="farm" hidden>
+      <header class="hud">
+        <button class="icon-btn" id="btn-farm-back" aria-label="В меню">←</button>
+        <div class="hud-mid"><div class="hud-level">Моя ферма</div></div>
+        <div class="pill coin-pill"><span class="ico">🪙</span><b data-bind="coins">0</b></div>
+      </header>
+      <div class="farm-scroll">
+        <div class="farm-yard" id="farm-yard"></div>
+        <h2 class="farm-h">Грядки</h2>
+        <p class="farm-note">Посади семена, дождись урожая и собери монеты. Таймер идёт, даже когда игра закрыта.</p>
+        <div class="plots" id="plots"></div>
+        <h2 class="farm-h">Постройки</h2>
+        <div class="buildings" id="buildings"></div>
+      </div>
+    </section>
+
+    <div class="modal-wrap" id="modal" hidden>
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-body" id="modal-body"></div>
+      </div>
+    </div>
+    <div class="toast" id="toast" hidden></div>
+  </div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
